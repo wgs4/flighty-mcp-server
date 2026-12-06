@@ -423,7 +423,7 @@ describe("replica core: WAL-consistent backup and allowlist exporter", () => {
       { title: "About", description: "About", inputSchema: {} },
       async () => ({
         content: [
-          { type: "text", text: JSON.stringify({ version: "1.10.1" }) },
+          { type: "text", text: JSON.stringify({ version: "1.10.2" }) },
         ],
       })
     );
