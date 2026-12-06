@@ -125,8 +125,8 @@ Local mode: 17 tools (14 reads, including about, plus 3 guarded account writes).
 | Tool | Description |
 |------|-------------|
 | `flighty_list_flights` | List your flights — upcoming (sorted soonest first), by year, or all (sorted most recent first) |
-| `flighty_current_flights` | Active travel context: flights departing within ±24 hours of now |
-| `flighty_get_flight` | Get details for a single flight by UUID or flight number (e.g., "AA179") |
+| `flighty_current_flights` | Active travel context: the owner's passenger and followed flights departing within ±24 hours, each with `tracking_source` |
+| `flighty_get_flight` | One owner passenger or followed flight by UUID or flight number (e.g., "AA179"), with `tracking_source` |
 | `flighty_search_flights` | Search your flight history by airline, airports, or date range |
 | `flighty_add_flight` | Add a flight by code and date (e.g., "DL10" on "2026-04-20"). Syncs to all devices |
 | `flighty_follow_flight` | Follow a flight without being a passenger (e.g., tracking someone's flight). Syncs to all devices |
@@ -136,8 +136,8 @@ Local mode: 17 tools (14 reads, including about, plus 3 guarded account writes).
 
 | Tool | Description |
 |------|-------------|
-| `flighty_get_flight_status` | Cached status, milestone phase, gate, delay and weather |
-| `flighty_get_delay_forecast` | Historical on-time stats: % early, on-time, late, cancelled, diverted |
+| `flighty_get_flight_status` | Cached status for an owner passenger or followed flight, including `tracking_source`, phase, gate, delay and weather |
+| `flighty_get_delay_forecast` | Historical on-time stats for an owner passenger or followed flight, including `tracking_source` |
 | `flighty_get_flight_stats` | Aggregate stats: total flights, miles, circumnavigations, top airlines and routes |
 | `flighty_get_connections` | Legacy owner-passenger scheduled connection list |
 | `flighty_get_tracking_status` | Exact eligible cached UUID: associations, runway landing and taxi milestones |
@@ -180,19 +180,19 @@ Includes both auto-detected commercial flights and manually-entered flights (pri
 
 ### flighty_current_flights
 
-Returns flights departing within 24 hours in either direction from now. Captures in-progress flights, recently landed flights (baggage claim, layovers), and flights about to depart.
+Returns the owner's flights departing within 24 hours in either direction from now. Captures in-progress flights, recently landed flights (baggage claim, layovers), and flights about to depart. Followed flights (flights the user tracks for someone else, `isMyFlight = 0`) are included with the passenger flights. Each record has `tracking_source` (`owner_passenger` or `owner_followed`). If the owner both flies and follows the same flight, it is returned once as `owner_passenger`. Other people's flights are not included.
 
-**Parameters:** `limit` (1–200, default 50), `offset` (0–100000, default 0). Sorted by departure time ascending (earliest first).
+**Parameters:** `limit` (1–200, default 50), `offset` (0–100000, default 0). Sorted by departure time ascending (earliest first). Limit and offset apply after that duplicate collapse.
 
 ---
 
 ### flighty_get_flight
 
-Looks up a single flight by UUID or flight number.
+Looks up a single flight the owner flies or follows, by UUID or flight number. The result includes `tracking_source` (`owner_passenger` or `owner_followed`). Other people's flights are not included.
 
 **Parameters (provide one):**
-- `flight_id` (string) — internal Flighty UUID
-- `flight_number` (string) — e.g., "AA179", "DL10". If flown multiple times, returns the most recent instance
+- `flight_id` (string) — internal Flighty UUID. If the owner both flies and follows that flight, the passenger row is returned.
+- `flight_number` (string) — e.g., "AA179", "DL10". Returns the most recent departure across the owner's passenger and followed rows. An equal departure time keeps the passenger row.
 
 ---
 
@@ -212,12 +212,12 @@ Searches your flight history with combinable AND filters. Sorted most recent dep
 
 ### flighty_get_flight_status
 
-Returns the operational status of a flight that is already in the user's Flighty database. This only works for flights the user has added to Flighty — it cannot look up arbitrary flight numbers.
+Returns the operational status of a flight that is already in the user's Flighty database. Includes flights the user flies and followed flights (flights the user tracks for someone else). It cannot look up flight numbers that are not in the database.
 
 **Parameters:**
-- `flight_number` (string) — a flight in the user's database, e.g., "UA194"
+- `flight_number` (string) — an owner passenger or followed flight, e.g., "UA194"
 
-**Returns:** Existing gate-time/status fields plus `phase` and `phase_reason`. In the extension, `status` supports `scheduled`, `delayed`, `taxi_out`, `in_air`, `landed`, `cancelled`, `unknown`. `in_air` requires cached actual runway departure; `landed` includes actual touchdown. `phase` distinguishes `taxi_in` from `at_gate`. Gate departure alone means taxi-out, not airborne. Flight-number lookup remains owner-passenger scoped; use the exact UUID tracking tool for eligible shared/followed rows.
+**Returns:** `tracking_source` (`owner_passenger` or `owner_followed`) plus the existing gate-time/status fields, `phase`, and `phase_reason`. In the extension, `status` supports `scheduled`, `delayed`, `taxi_out`, `in_air`, `landed`, `cancelled`, `unknown`. `in_air` requires cached actual runway departure; `landed` includes actual touchdown. `phase` distinguishes `taxi_in` from `at_gate`. Gate departure alone means taxi-out, not airborne. Lookup uses the most recent owner passenger or followed departure and prefers the passenger row when those times tie. Other people's rows are not included. Use the exact UUID tracking tool for cached shared passengers.
 
 Status is cached and can be stale. A database-level sync marker does not establish per-flight freshness; this tool makes no live status API calls.
 
@@ -225,12 +225,12 @@ Status is cached and can be stale. A database-level sync marker does not establi
 
 ### flighty_get_delay_forecast
 
-Historical on-time performance for a flight that is already in the user's Flighty database. Flighty attaches delay forecast data when a flight is added to the user's account — this tool reads that stored data. It cannot look up forecasts for arbitrary flight numbers that aren't in the database.
+Historical on-time performance for a flight that is already in the user's Flighty database, including followed flights (flights the user tracks for someone else). This tool reads the delay forecast Flighty stored on that flight. It cannot look up forecasts for flight numbers that are not in the database.
 
 **Parameters:**
-- `flight_number` (string) — a flight in the user's database, e.g., "AA179"
+- `flight_number` (string) — an owner passenger or followed flight, e.g., "AA179"
 
-**Returns:** Number of observations (sample size), mean delay in minutes, and percentage breakdowns: early, on-time, late (15/30/45+ min), cancelled, diverted. Returns null if no forecast data is available.
+**Returns:** `tracking_source` (`owner_passenger` or `owner_followed`), number of observations (sample size), mean delay in minutes, and percentage breakdowns: early, on-time, late (15/30/45+ min), cancelled, diverted. Lookup uses the most recent owner passenger or followed departure and prefers the passenger row when those times tie. Returns null if no forecast data is available.
 
 ---
 
@@ -423,7 +423,7 @@ Flighty stores all flight data in a local SQLite database on macOS at:
 ~/Library/Containers/com.flightyapp.flighty/Data/Documents/MainFlightyDatabase.db
 ```
 
-This server opens that database in read-only mode to answer queries. Queries `UNION` Flighty's `Flight` + `ManualFlight` and `UserFlight` + `UserManualFlight` tables so manually-entered flights surface alongside auto-detected commercial ones, and filter on `UserFlight.isMyFlight = 1` so followed/tracked flights (`isMyFlight = 0`) don't leak into "your flights" queries. Followed flights (`isMyFlight = 0`) are surfaced by `flighty_list_friend_flights` alongside cached shared passenger rows. It reads all necessary credentials directly from the installed Flighty app:
+This server opens that database in read-only mode to answer queries. Queries `UNION` Flighty's `Flight` + `ManualFlight` and `UserFlight` + `UserManualFlight` tables so manually-entered flights surface alongside auto-detected commercial ones. List, search, stats, and connections filter on `UserFlight.isMyFlight = 1`. `flighty_current_flights`, `flighty_get_flight`, `flighty_get_flight_status`, and `flighty_get_delay_forecast` also include the owner's followed rows (`isMyFlight = 0`) and set `tracking_source` to `owner_passenger` or `owner_followed`. Other people's rows stay out of those four tools. Followed flights are also surfaced by `flighty_list_friend_flights` alongside cached shared passenger rows. It reads all necessary credentials directly from the installed Flighty app:
 
 - **User identity** — JWT auth token from `Flighty.sqlite` (identifies the user to the API)
 - **API access** — build token from the app's `Info.plist` (identifies the app version)

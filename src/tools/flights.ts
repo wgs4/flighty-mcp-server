@@ -74,7 +74,9 @@ All timestamps are UTC.`,
       title: "Get Flight Details",
       description: `Get detailed information about a single specific flight. Look up by either internal flight ID (UUID) or by flight number (e.g. "UA194").
 
-Provide Rich/exact selector: provide exactly one of flight_id or flight_number (mutually exclusive). If flight_number is provided and the user has flown that route multiple times, returns only the MOST RECENT instance. To see all instances, use flighty_search_flights with the airline filter instead.
+Includes flights the user is flying and followed flights (flights the user tracks for someone else). The result includes tracking_source ("owner_passenger" or "owner_followed"). Other people's flights are not included.
+
+Provide exactly one of flight_id or flight_number (mutually exclusive). flight_id prefers the passenger row when the user both flies and follows that flight. flight_number returns the MOST RECENT departure across those rows, and prefers the passenger row when two departures tie. To see every passenger instance, use flighty_search_flights with the airline filter instead.
 
 All timestamps are UTC. Returns a single flight object, or null if not found.`,
       inputSchema: {
@@ -205,9 +207,11 @@ Airport filters match by IATA code (exact, case-insensitive) OR by city name (pa
       title: "Current Flights",
       description: `Get the user's current travel context — flights departing within 24 hours in either direction from now. This captures in-progress flights, flights about to depart, and recently landed flights.
 
+Includes flights the user is flying and followed flights (flights the user tracks for someone else). Each flight has tracking_source ("owner_passenger" or "owner_followed"). If the user both flies and follows the same flight, it is returned once as owner_passenger. Other people's flights are not included.
+
 Use this when the user asks about their current flight, current trip, what gate they arrive at, baggage claim, layovers, or anything related to active travel. Use flighty_list_flights with upcoming_only=true for future travel planning instead.
 
-Sorted by departure time ascending (earliest first). All timestamps are UTC.`,
+Sorted by departure time ascending (earliest first). Pagination applies after that duplicate collapse. All timestamps are UTC.`,
       inputSchema: {
         limit: pageLimitSchema.describe("Maximum number of flights to return"),
         offset: pageOffsetSchema.describe("Number of flights to skip for pagination"),
