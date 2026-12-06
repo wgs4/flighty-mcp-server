@@ -900,6 +900,7 @@ ${followed}
       }
     }
 
+    const boarding = this.readBoarding(flight.id);
     const timing = deriveTrackingTiming(flight, Date.now(), timestampIssues);
     const status: FlightStatusRecord["status"] =
       timing.phase === "airborne" ? "in_air" :
@@ -932,7 +933,32 @@ ${followed}
       delay_forecast_mean_min: flight.delay_forecast_mean_min,
       aircraft: flight.aircraft_model,
       tail_number: flight.tail_number,
+      ...boarding,
     };
+  }
+
+  // Flighty's boarding columns exist only on Flight (not ManualFlight) and are
+  // almost always empty in the cache. Return only the values that are present,
+  // so callers never see (or report) blank boarding fields.
+  private readBoarding(flightId: string): Pick<FlightStatusRecord, "departure_boarding_status" | "departure_boarding_updated_at"> {
+    const db = this.getDb();
+    try {
+      const cols = new Set(
+        (db.prepare("SELECT name FROM pragma_table_info('Flight')").all() as { name: string }[]).map((c) => c.name)
+      );
+      if (!cols.has("departureBoardingStatus") || !cols.has("departureBoardingLastUpdated")) return {};
+      const row = db
+        .prepare("SELECT departureBoardingStatus AS s, departureBoardingLastUpdated AS u FROM Flight WHERE id = ? AND deleted IS NULL")
+        .get(flightId) as { s: unknown; u: unknown } | undefined;
+      if (!row) return {};
+      const out: Pick<FlightStatusRecord, "departure_boarding_status" | "departure_boarding_updated_at"> = {};
+      if (typeof row.s === "string" && row.s.trim() !== "") out.departure_boarding_status = row.s.trim().slice(0, 64);
+      const updated = trackingTsToIso(row.u);
+      if (updated) out.departure_boarding_updated_at = updated;
+      return out;
+    } finally {
+      db.close();
+    }
   }
 
   getDelayForecast(flightNumber: string): DelayForecastRecord | null {

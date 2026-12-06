@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { IDS } from "./create.mjs";
 
 export const READ_CASES = [
-  ["flighty_about", {}, (body) => assert.equal(body.version, "1.10.3")],
+  ["flighty_about", {}, (body) => assert.equal(body.version, "1.10.4")],
   ["flighty_list_flights", {}, (body) => {
     assert.equal(body.count, 2);
     assert.deepEqual(new Set(body.results.map((flight) => flight.id)), new Set([IDS.flight, IDS.manual]));
