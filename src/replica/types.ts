@@ -349,7 +349,7 @@ export interface ReplicaFreshnessMetadata {
   readonly is_stale_recovery: boolean;
   readonly recovery_reason: string | null;
   readonly replica_note: string;
-  /** Underlying Flighty database sync freshness (from SyncInfo.lastSync; numeric remains unverified). */
+  /** Underlying Flighty database sync freshness (from SyncInfo.lastSync; integer Unix seconds in 2020..2100 are known, other numerics stay unverified). */
   readonly app_sync: FreshnessMetadata;
 }
 

@@ -380,7 +380,7 @@ The legacy `flighty_get_connections` owner-passenger scheduled list remains sepa
 
 Server-authored `queried_at` is the local invocation handling timestamp (or early error construction time), not an exact SQLite snapshot time or remote sync time. JSON results carry `freshness`; plaintext/error text receives a freshness notice and empty content retains response metadata. Errors preserve `isError`. The metadata remains outside removal previews so a changing clock or sync marker alone cannot invalidate confirmation.
 
-`freshness` includes `queried_at`, `queried_at_meaning`, `last_synced_at`, `sync_age_seconds`, `sync_age_minutes`, `status` (`known`, `unknown`, `not_applicable`), `source`, `scope`, `scope_note`, `unknown_reason_code`, `unknown_reason`, `is_future_marker` and `cache_note`. `SyncInfo.lastSync` is a database-level marker, not an identified account's or individual flight's refresh guarantee. Numeric values/strings have unverified epoch/units and return unknown (`unverified_numeric_sync_format`), null sync time and null ages. No Unix/Apple epoch is guessed. Only safely parsed explicit-timezone ISO markers can supply a time; future, invalid, missing or ambiguous markers remain unknown. File modification time and query time never replace sync time.
+`freshness` includes `queried_at`, `queried_at_meaning`, `last_synced_at`, `last_synced_at_basis`, `sync_age_seconds`, `sync_age_minutes`, `status` (`known`, `unknown`, `not_applicable`), `source`, `scope`, `scope_note`, `unknown_reason_code`, `unknown_reason`, `is_future_marker` and `cache_note`. `SyncInfo.lastSync` is a database-level marker, not an identified account's or individual flight's refresh guarantee. A safe integer Unix-seconds marker from 2020-01-01T00:00:00Z through 2100-01-01T00:00:00Z (`1577836800`..`4102444800`), including an all-digit string, supplies `last_synced_at` with `last_synced_at_basis: "unix_seconds"`. Up to 300 seconds of future skew is accepted and the age is clamped at zero. Any other numeric marker (Unix milliseconds, Apple Core Data seconds, fractions, counters, signed or decimal text) stays unknown (`unverified_numeric_sync_format`) with null sync time and null ages. An explicit-timezone ISO-8601 marker supplies a time with `last_synced_at_basis: "iso_8601"` and no future skew. `last_synced_at_basis` is null unless status is known. Future, invalid, missing or ambiguous markers remain unknown. File modification time and query time never replace sync time.
 
 For database-dependent results, `source` is `"SyncInfo.lastSync"` and `scope` is `"database_sync"`. A complete scan of up to 32 rows selects the chronological maximum only when every nonempty marker is safely parseable. Empty markers are ignored unless all are empty. Any mixed unknown marker keeps sync time and ages null regardless of row order. A 33rd row triggers overflow/unknown instead of silently truncating. Mixed reason priority is future, then numeric, then invalid/ambiguous. Overflow is invalid/ambiguous and does not assert a future marker.
 
@@ -390,8 +390,8 @@ About and reference results use `status: "not_applicable"`, `source: "none"`, `s
 
 | Code | Meaning |
 | --- | --- |
-| `unverified_numeric_sync_format` | Numeric value/string has unknown epoch or units |
-| `future_sync_timestamp` | Valid ISO marker is ahead of invocation time; `is_future_marker: true` |
+| `unverified_numeric_sync_format` | Numeric marker is outside the accepted Unix-seconds range 2020-01-01..2100-01-01, or is not an integer |
+| `future_sync_timestamp` | ISO marker is ahead of invocation time, or a Unix-seconds marker is more than 300 seconds ahead; `is_future_marker: true` |
 | `invalid_or_ambiguous_sync_timestamp` | Invalid/ambiguous marker or scan overflow |
 | `missing_database` | Database unavailable |
 | `missing_sync_table` | No SyncInfo table |
@@ -402,7 +402,7 @@ About and reference results use `status: "not_applicable"`, `source: "none"`, `s
 | `not_applicable_static_or_reference_tool` | About/reference data; sync not queried |
 | `error_response_sync_not_queried` | Error/validation path; sync not queried |
 
-Freshness is read separately from flight data. Even a known ISO marker is neither an atomic flight snapshot timestamp nor evidence that an upstream refresh completed for a particular flight.
+Freshness is read separately from flight data. Even a known ISO or Unix-seconds marker is neither an atomic flight snapshot timestamp nor evidence that an upstream refresh completed for a particular flight.
 
 Re-querying reads the latest committed local cache and does not sync or reset `last_synced_at`. No true refresh action or new API use is included. Background helpers may update the cache without a visible app window; Mac update cadence and per-flight freshness are not guaranteed. Keeping the UI open does not guarantee real-time data.
 
