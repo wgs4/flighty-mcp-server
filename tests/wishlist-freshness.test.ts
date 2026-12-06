@@ -11,8 +11,11 @@ import {
   FRESHNESS_ACCOUNT_SCOPE_NOTE,
   FRESHNESS_DATABASE_SCOPE_NOTE,
   FRESHNESS_LOCAL_CACHE_NOTE,
+  FUTURE_SKEW_SECONDS,
   MAX_SYNC_INFO_ROWS,
   QUERIED_AT_MEANING,
+  UNIX_SECONDS_MAX,
+  UNIX_SECONDS_MIN,
   formatFreshnessNoticeLine,
   parseSyncTimestamp,
   readDatabaseFreshness,
@@ -76,6 +79,7 @@ describe("Freshness parsing and isolated SQLite SyncInfo.lastSync reader", () =>
       queried_at: FIXED_NOW_ISO,
       queried_at_meaning: QUERIED_AT_MEANING,
       last_synced_at: "2026-11-08T19:15:00.000Z",
+      last_synced_at_basis: "iso_8601",
       sync_age_seconds: 900,
       sync_age_minutes: 15,
       status: "known",
@@ -135,11 +139,12 @@ describe("Freshness parsing and isolated SQLite SyncInfo.lastSync reader", () =>
 
   it.each([
     ["small integer sequence", 1],
-    ["unix seconds", 1731091200],
     ["unix milliseconds", 1731091200000],
+    ["apple core data seconds", 784406400],
     ["apple core data float", 784406400.5],
     ["negative number", -42],
-    ["numeric string", "1731091200"],
+    ["one second below the unix-seconds window", UNIX_SECONDS_MIN - 1],
+    ["one second above the unix-seconds window", UNIX_SECONDS_MAX + 1],
   ])(
     "treats %s (%s) as unknown with unverified_numeric_sync_format and never exposes the raw marker",
     (_label, rawValue) => {
@@ -162,7 +167,9 @@ describe("Freshness parsing and isolated SQLite SyncInfo.lastSync reader", () =>
       expect(freshness.unknown_reason_code).toBe(
         "unverified_numeric_sync_format"
       );
-      expect(freshness.unknown_reason).toMatch(/numeric/i);
+      expect(freshness.last_synced_at_basis).toBeNull();
+      expect(freshness.unknown_reason).toMatch(/2020-01-01\.\.2100-01-01/);
+      expect(freshness.unknown_reason).toMatch(/not an integer/i);
       expect(freshness.unknown_reason).toMatch(/unverified/i);
       expect(freshness.is_future_marker).toBe(false);
       if (String(rawValue).length > 2) {
@@ -305,6 +312,7 @@ describe("Freshness parsing and isolated SQLite SyncInfo.lastSync reader", () =>
     const valid = parseSyncTimestamp("2026-11-08T19:00:00Z", FIXED_NOW_MS);
     expect(valid).toEqual({
       kind: "known",
+      basis: "iso_8601",
       lastSyncedAt: "2026-11-08T19:00:00.000Z",
       parsedMs: Date.parse("2026-11-08T19:00:00.000Z"),
       syncAgeSeconds: 1800,
@@ -321,11 +329,202 @@ describe("Freshness parsing and isolated SQLite SyncInfo.lastSync reader", () =>
       const fallbackParsed = parseSyncTimestamp("2020-01-01T00:00:00Z", nonFiniteNow);
       expect(fallbackParsed.kind).toBe("known");
       if (fallbackParsed.kind === "known") {
+        expect(fallbackParsed.basis).toBe("iso_8601");
         expect(Number.isFinite(fallbackParsed.syncAgeSeconds)).toBe(true);
         expect(Number.isFinite(fallbackParsed.syncAgeMinutes)).toBe(true);
         expect(fallbackParsed.syncAgeSeconds).toBeGreaterThan(0);
       }
     }
+  });
+
+  it("accepts integer Unix seconds inside 2020-01-01..2100-01-01, including the real-database sample", () => {
+    const sample = 1796570679;
+    const sampleIso = "2026-12-06T15:24:39.000Z";
+    const nowMs = sample * 1000 + 90_000;
+    const expected = {
+      kind: "known" as const,
+      basis: "unix_seconds" as const,
+      lastSyncedAt: sampleIso,
+      parsedMs: sample * 1000,
+      syncAgeSeconds: 90,
+      syncAgeMinutes: 1.5,
+    };
+    expect(parseSyncTimestamp(sample, nowMs)).toEqual(expected);
+    expect(parseSyncTimestamp(BigInt(sample), nowMs)).toEqual(expected);
+    expect(parseSyncTimestamp(String(sample), nowMs)).toEqual(expected);
+    expect(parseSyncTimestamp(`  ${sample}  `, nowMs)).toEqual(expected);
+    expect(parseSyncTimestamp(`0${sample}`, nowMs)).toEqual(expected);
+
+    const atMin = parseSyncTimestamp(UNIX_SECONDS_MIN, Date.parse("2020-01-01T00:00:00.000Z"));
+    expect(atMin).toMatchObject({
+      kind: "known",
+      basis: "unix_seconds",
+      lastSyncedAt: "2020-01-01T00:00:00.000Z",
+      syncAgeSeconds: 0,
+      syncAgeMinutes: 0,
+    });
+    const atMaxNow = UNIX_SECONDS_MAX * 1000;
+    expect(parseSyncTimestamp(UNIX_SECONDS_MAX, atMaxNow)).toMatchObject({
+      kind: "known",
+      basis: "unix_seconds",
+      lastSyncedAt: "2100-01-01T00:00:00.000Z",
+      parsedMs: atMaxNow,
+      syncAgeSeconds: 0,
+    });
+  });
+
+  it("clamps Unix-seconds age at zero inside the 300s skew and rejects anything further ahead", () => {
+    const withinSkew = Math.floor(FIXED_NOW_MS / 1000) + FUTURE_SKEW_SECONDS;
+    const inside = parseSyncTimestamp(withinSkew, FIXED_NOW_MS);
+    expect(inside).toMatchObject({
+      kind: "known",
+      basis: "unix_seconds",
+      lastSyncedAt: new Date(withinSkew * 1000).toISOString(),
+      parsedMs: withinSkew * 1000,
+      syncAgeSeconds: 0,
+      syncAgeMinutes: 0,
+    });
+
+    const beyond = withinSkew + 1;
+    expect(parseSyncTimestamp(beyond, FIXED_NOW_MS)).toEqual({
+      kind: "unknown",
+      reasonCode: "future_sync_timestamp",
+      isFutureMarker: true,
+    });
+
+    expect(parseSyncTimestamp("2026-11-08T19:30:01.000Z", FIXED_NOW_MS)).toEqual({
+      kind: "unknown",
+      reasonCode: "future_sync_timestamp",
+      isFutureMarker: true,
+    });
+  });
+
+  it.each([
+    ["fraction", 1796570679.5],
+    ["NaN", Number.NaN],
+    ["Infinity", Number.POSITIVE_INFINITY],
+    ["negative bigint", -1796570679n],
+    ["unsafe bigint", BigInt(Number.MAX_SAFE_INTEGER) + 1n],
+    ["leading plus", "+1796570679"],
+    ["leading minus", "-1796570679"],
+    ["decimal text", "1796570679.0"],
+    ["exponent text", "1.796570679e9"],
+    ["overlong digits", "9".repeat(21)],
+  ])("keeps non-integer or out-of-range numeric marker %s unverified without echoing it", (_label, rawMarker) => {
+    const parsed = parseSyncTimestamp(rawMarker, FIXED_NOW_MS);
+    expect(parsed).toEqual({
+      kind: "unknown",
+      reasonCode: "unverified_numeric_sync_format",
+      isFutureMarker: false,
+    });
+    const rendered = JSON.stringify(parsed);
+    const visible = String(rawMarker);
+    if (visible.length > 2 && visible !== "NaN" && visible !== "Infinity") {
+      expect(rendered).not.toContain(visible);
+    }
+  });
+
+  it("reads a Unix-seconds integer and an all-digit string, and never substitutes file mtime", () => {
+    withRawDb((raw) => {
+      raw.exec("DELETE FROM SyncInfo");
+      raw
+        .prepare("INSERT INTO SyncInfo (nextURL, lastSync) VALUES (?, ?)")
+        .run("https://sync.flightyapp.com/synthetic", 1731091200);
+    });
+    utimesSync(fixture.mainPath, new Date(FIXED_NOW_MS), new Date(FIXED_NOW_MS));
+    const fromInteger = readDatabaseFreshness({
+      dbPath: fixture.mainPath,
+      now: FIXED_NOW_MS,
+    });
+    expect(fromInteger.status).toBe("known");
+    expect(fromInteger.last_synced_at).toBe("2024-11-08T18:40:00.000Z");
+    expect(fromInteger.last_synced_at_basis).toBe("unix_seconds");
+    expect(fromInteger.sync_age_seconds).toBe(63075000);
+    expect(fromInteger.sync_age_minutes).toBe(1051250);
+    expect(fromInteger.unknown_reason).toBeNull();
+    expect(JSON.stringify(fromInteger)).not.toContain("1731091200");
+
+    withRawDb((raw) => {
+      raw.exec("DROP TABLE SyncInfo");
+      raw.exec("CREATE TABLE SyncInfo (nextURL TEXT, lastSync)");
+      raw
+        .prepare("INSERT INTO SyncInfo (nextURL, lastSync) VALUES (?, ?)")
+        .run("https://sync.flightyapp.com/synthetic", "1731091200");
+    });
+    const fromDigits = readDatabaseFreshness({
+      dbPath: fixture.mainPath,
+      now: FIXED_NOW_MS,
+    });
+    expect(fromDigits).toMatchObject({
+      status: "known",
+      last_synced_at: "2024-11-08T18:40:00.000Z",
+      last_synced_at_basis: "unix_seconds",
+      sync_age_seconds: 63075000,
+    });
+
+    expect(
+      readDatabaseFreshness({
+        dbPath: fixture.mainPath,
+        now: FIXED_NOW_MS,
+        toolName: "flighty_about",
+      }).last_synced_at_basis
+    ).toBeNull();
+    expect(
+      readDatabaseFreshness({
+        dbPath: fixture.mainPath,
+        now: FIXED_NOW_MS,
+        isError: true,
+      }).last_synced_at_basis
+    ).toBeNull();
+  });
+
+  it("picks the latest known marker across Unix-seconds rows and mixed ISO rows", () => {
+    const run = (markers: unknown[]) => {
+      withRawDb((raw) => {
+        raw.exec("DELETE FROM SyncInfo");
+        const stmt = raw.prepare(
+          "INSERT INTO SyncInfo (nextURL, lastSync) VALUES (?, ?)"
+        );
+        for (const marker of markers) {
+          stmt.run("https://sync.flightyapp.com/synthetic", marker);
+        }
+      });
+      return readDatabaseFreshness({
+        dbPath: fixture.mainPath,
+        now: FIXED_NOW_MS,
+      });
+    };
+
+    const newerSeconds = Math.floor(Date.parse("2026-11-08T19:20:00.000Z") / 1000);
+    const olderSeconds = Math.floor(Date.parse("2026-11-08T18:00:00.000Z") / 1000);
+    const numericLatest = run([
+      olderSeconds,
+      "2026-11-08T19:00:00Z",
+      newerSeconds,
+    ]);
+    const numericLatestReversed = run([
+      newerSeconds,
+      "2026-11-08T19:00:00Z",
+      olderSeconds,
+    ]);
+    expect(numericLatest).toEqual(numericLatestReversed);
+    expect(numericLatest).toMatchObject({
+      status: "known",
+      last_synced_at: "2026-11-08T19:20:00.000Z",
+      last_synced_at_basis: "unix_seconds",
+      sync_age_seconds: 600,
+      sync_age_minutes: 10,
+      is_future_marker: false,
+    });
+
+    const isoLatest = run([olderSeconds, "2026-11-08T19:25:00Z"]);
+    expect(isoLatest).toMatchObject({
+      status: "known",
+      last_synced_at: "2026-11-08T19:25:00.000Z",
+      last_synced_at_basis: "iso_8601",
+      sync_age_seconds: 300,
+      sync_age_minutes: 5,
+    });
   });
 
   it.each([
@@ -354,6 +553,13 @@ describe("Freshness parsing and isolated SQLite SyncInfo.lastSync reader", () =>
       "future + numeric + valid",
       ["2026-11-08T21:00:00Z", 784406400.5, "2026-11-08T19:29:00Z"],
       ["2026-11-08T19:29:00Z", 784406400.5, "2026-11-08T21:00:00Z"],
+      "future_sync_timestamp",
+      true,
+    ],
+    [
+      "future unix seconds mixed with valid ISO",
+      [Math.floor(FIXED_NOW_MS / 1000) + FUTURE_SKEW_SECONDS + 1, "2026-11-08T19:29:00Z"],
+      ["2026-11-08T19:29:00Z", Math.floor(FIXED_NOW_MS / 1000) + FUTURE_SKEW_SECONDS + 1],
       "future_sync_timestamp",
       true,
     ],
@@ -422,6 +628,7 @@ describe("Freshness parsing and isolated SQLite SyncInfo.lastSync reader", () =>
     expect(forwardRes).toEqual(reverseRes);
     expect(forwardRes.status).toBe("known");
     expect(forwardRes.last_synced_at).toBe("2026-11-08T19:25:00.000Z");
+    expect(forwardRes.last_synced_at_basis).toBe("iso_8601");
     expect(forwardRes.sync_age_seconds).toBe(300);
     expect(forwardRes.sync_age_minutes).toBe(5);
   });

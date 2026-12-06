@@ -4,6 +4,12 @@ All notable changes to this project will be documented in this file.
 
 The format is loosely based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+
+- `SyncInfo.lastSync` integer Unix-seconds markers from 2020-01-01 through 2100-01-01 now report `last_synced_at` with `last_synced_at_basis: "unix_seconds"`. Up to 300 seconds of future skew is accepted and the age is clamped at zero. Markers outside that range, or that are not integers, stay `unverified_numeric_sync_format`. Known ISO markers use `last_synced_at_basis: "iso_8601"`; unknown, not-applicable, and error freshness set the basis to null. The Unix-seconds unit was verified on the real Flighty database on 2026-12-06.
+
 ## [1.10.1] — 2026-08-31
 
 ### Changed

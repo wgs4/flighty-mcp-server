@@ -22,6 +22,16 @@ export type FreshnessUnknownReasonCode =
   | "not_applicable_static_or_reference_tool"
   | "error_response_sync_not_queried";
 
+/** How a known `last_synced_at` was read from `SyncInfo.lastSync`. */
+export type LastSyncedAtBasis = "iso_8601" | "unix_seconds";
+
+/** Inclusive lower bound: 2020-01-01T00:00:00Z. */
+export const UNIX_SECONDS_MIN = 1_577_836_800;
+/** Inclusive upper bound: 2100-01-01T00:00:00Z. */
+export const UNIX_SECONDS_MAX = 4_102_444_800;
+/** Unix-seconds markers this far ahead of `now` still count as known; age is clamped at 0. */
+export const FUTURE_SKEW_SECONDS = 300;
+
 export interface FreshnessMetadata {
   /**
    * UTC ISO-8601 timestamp when this MCP server handled the tool invocation
@@ -35,10 +45,17 @@ export interface FreshnessMetadata {
    */
   queried_at_meaning: string;
   /**
-   * UTC ISO-8601 timestamp from SyncInfo.lastSync when it is a verified, unambiguous
-   * ISO-8601 timestamp with an explicit timezone and not in the future; otherwise null.
+   * UTC ISO-8601 timestamp from SyncInfo.lastSync when it is a verified unambiguous
+   * ISO-8601 timestamp with an explicit timezone and not in the future, or a safe
+   * integer Unix-seconds marker inside 2020-01-01..2100-01-01 within the allowed
+   * future skew; otherwise null.
    */
   last_synced_at: string | null;
+  /**
+   * "iso_8601" or "unix_seconds" when status is "known"; null for unknown,
+   * not_applicable, and error freshness.
+   */
+  last_synced_at_basis: LastSyncedAtBasis | null;
   /**
    * Age in whole seconds between last_synced_at and queried_at when last_synced_at is known;
    * null when last_synced_at is unknown, future, or not applicable.
@@ -76,8 +93,9 @@ export interface FreshnessMetadata {
    */
   unknown_reason: string | null;
   /**
-   * True only when SyncInfo.lastSync contained a valid ISO-8601 timestamp that lies in the future
-   * relative to queried_at (clock skew or invalid future marker).
+   * True only when SyncInfo.lastSync contained a valid timestamp that lies beyond the
+   * allowed future window (ISO-8601: any time ahead of queried_at; Unix seconds: more
+   * than FUTURE_SKEW_SECONDS ahead).
    */
   is_future_marker: boolean;
   /**
@@ -108,7 +126,7 @@ export const MAX_SYNC_INFO_ROWS = 32;
 
 const STATIC_UNKNOWN_REASONS: Readonly<Record<FreshnessUnknownReasonCode, string>> = {
   unverified_numeric_sync_format:
-    "unverified_numeric_sync_format: SyncInfo.lastSync is stored in a numeric format whose epoch or unit definition (Unix seconds, Unix milliseconds, Apple Core Data 2001 reference time, or sequence counter) is unverified.",
+    "unverified_numeric_sync_format: numeric marker outside the accepted Unix-seconds range 2020-01-01..2100-01-01 (or not an integer), so its unit is unverified.",
   future_sync_timestamp:
     "future_sync_timestamp: SyncInfo.lastSync timestamp is in the future relative to queried_at; refusing to report a negative or fresh sync age.",
   invalid_or_ambiguous_sync_timestamp:
@@ -188,6 +206,7 @@ function isValidCalendarDate(year: number, month: number, day: number): boolean 
 export type ParsedSyncMarker =
   | {
       kind: "known";
+      basis: LastSyncedAtBasis;
       lastSyncedAt: string;
       parsedMs: number;
       syncAgeSeconds: number;
@@ -199,14 +218,79 @@ export type ParsedSyncMarker =
       isFutureMarker: boolean;
     };
 
+const ASCII_DIGITS = /^\d+$/;
+
+function unverifiedNumericMarker(): ParsedSyncMarker {
+  return {
+    kind: "unknown",
+    reasonCode: "unverified_numeric_sync_format",
+    isFutureMarker: false,
+  };
+}
+
+function safeNonNegativeInteger(value: number | bigint): number | null {
+  if (typeof value === "bigint") {
+    if (value < 0n || value > BigInt(Number.MAX_SAFE_INTEGER)) return null;
+    return Number(value);
+  }
+  if (!Number.isSafeInteger(value) || value < 0) return null;
+  return value;
+}
+
+function integerFromAsciiDigits(text: string): number | null {
+  if (!ASCII_DIGITS.test(text) || text.length > 20) return null;
+  const canonical = text.replace(/^0+(?=\d)/, "");
+  try {
+    return safeNonNegativeInteger(BigInt(canonical));
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Accepts a safe integer already known to be a candidate Unix-seconds value.
+ * Values outside 2020-01-01..2100-01-01 stay unverified. In-range values more
+ * than FUTURE_SKEW_SECONDS ahead of now are future markers. Age matches the
+ * ISO branch and is clamped at 0 inside that skew.
+ */
+function parseUnixSeconds(value: number, nowMs: number): ParsedSyncMarker {
+  if (value < UNIX_SECONDS_MIN || value > UNIX_SECONDS_MAX) {
+    return unverifiedNumericMarker();
+  }
+  const parsedMs = value * 1000;
+  const effectiveNowMs = resolveNowMs(nowMs);
+  if (parsedMs > effectiveNowMs + FUTURE_SKEW_SECONDS * 1000) {
+    return {
+      kind: "unknown",
+      reasonCode: "future_sync_timestamp",
+      isFutureMarker: true,
+    };
+  }
+  const diffMs = Math.max(0, effectiveNowMs - parsedMs);
+  const syncAgeSeconds = Math.floor(diffMs / 1000);
+  const syncAgeMinutes = Math.round((diffMs / 60000) * 100) / 100;
+  return {
+    kind: "known",
+    basis: "unix_seconds",
+    lastSyncedAt: new Date(parsedMs).toISOString(),
+    parsedMs,
+    syncAgeSeconds,
+    syncAgeMinutes,
+  };
+}
+
 /**
  * Pure parser for a `SyncInfo.lastSync` marker value.
- * - Rejects numeric values and numeric strings with `unverified_numeric_sync_format`
- *   (never guesses Unix seconds, Unix ms, Apple Core Data epoch, or sequence numbers).
- * - Parses only valid ISO-8601 timestamps with an explicit timezone (`Z` or `±HH:MM` / `±HHMM`).
+ * - Accepts a safe non-negative integer Unix-seconds marker inside
+ *   2020-01-01..2100-01-01 (number, bigint, or all-ASCII-digit text).
+ * - Rejects every other numeric value or numeric string with
+ *   `unverified_numeric_sync_format` (Unix ms, Apple Core Data epoch,
+ *   fractions, counters, signed or decimal text). Never guesses those units.
+ * - Parses valid ISO-8601 timestamps with an explicit timezone (`Z` or `±HH:MM` / `±HHMM`).
  * - Rejects calendar rollovers (e.g., 2026-02-30) and invalid time/offset components.
- * - Marks timestamps ahead of `nowMs` as `future_sync_timestamp` with null age/sync time.
- * - Never exposes the raw marker value in error reasons.
+ * - Marks ISO timestamps ahead of `nowMs`, and Unix-seconds timestamps more than
+ *   FUTURE_SKEW_SECONDS ahead, as `future_sync_timestamp` with null age/sync time.
+ * - Never exposes the raw marker value in error reasons. Never uses file mtime.
  */
 export function parseSyncTimestamp(
   rawMarker: unknown,
@@ -221,11 +305,8 @@ export function parseSyncTimestamp(
   }
 
   if (typeof rawMarker === "number" || typeof rawMarker === "bigint") {
-    return {
-      kind: "unknown",
-      reasonCode: "unverified_numeric_sync_format",
-      isFutureMarker: false,
-    };
+    const integer = safeNonNegativeInteger(rawMarker);
+    return integer === null ? unverifiedNumericMarker() : parseUnixSeconds(integer, nowMs);
   }
 
   if (typeof rawMarker !== "string") {
@@ -245,12 +326,13 @@ export function parseSyncTimestamp(
     };
   }
 
+  if (ASCII_DIGITS.test(trimmed)) {
+    const integer = integerFromAsciiDigits(trimmed);
+    return integer === null ? unverifiedNumericMarker() : parseUnixSeconds(integer, nowMs);
+  }
+
   if (NUMERIC_TEXT_PATTERN.test(trimmed)) {
-    return {
-      kind: "unknown",
-      reasonCode: "unverified_numeric_sync_format",
-      isFutureMarker: false,
-    };
+    return unverifiedNumericMarker();
   }
 
   const match = EXPLICIT_ISO_8601_TZ_PATTERN.exec(trimmed);
@@ -339,6 +421,7 @@ export function parseSyncTimestamp(
 
   return {
     kind: "known",
+    basis: "iso_8601",
     lastSyncedAt: new Date(parsedMs).toISOString(),
     parsedMs,
     syncAgeSeconds,
@@ -355,6 +438,7 @@ function buildUnknownDatabaseFreshness(
     queried_at: queriedAt,
     queried_at_meaning: QUERIED_AT_MEANING,
     last_synced_at: null,
+    last_synced_at_basis: null,
     sync_age_seconds: null,
     sync_age_minutes: null,
     status: "unknown",
@@ -377,6 +461,7 @@ export function createNotApplicableFreshness(options?: {
     queried_at: queriedAt,
     queried_at_meaning: QUERIED_AT_MEANING,
     last_synced_at: null,
+    last_synced_at_basis: null,
     sync_age_seconds: null,
     sync_age_minutes: null,
     status: "not_applicable",
@@ -400,6 +485,7 @@ export function createErrorFreshness(options?: {
     queried_at: queriedAt,
     queried_at_meaning: QUERIED_AT_MEANING,
     last_synced_at: null,
+    last_synced_at_basis: null,
     sync_age_seconds: null,
     sync_age_minutes: null,
     status: "unknown",
@@ -525,6 +611,7 @@ export function readDatabaseFreshness(
       queried_at: queriedAt,
       queried_at_meaning: QUERIED_AT_MEANING,
       last_synced_at: latest.lastSyncedAt,
+      last_synced_at_basis: latest.basis,
       sync_age_seconds: latest.syncAgeSeconds,
       sync_age_minutes: latest.syncAgeMinutes,
       status: "known",

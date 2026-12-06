@@ -64,7 +64,8 @@ it("one async invocation keeps its body, owner and safety freshness on the old g
   const fresh = JSON.parse((await invoke()).content[0].text); expect(fresh.replica.sequence).toBe(2); expect(fresh.after.departure_gate).toBe("NEW-GATE");
 });
 it("copy timestamps do not turn a numeric source marker into verified sync", async () => {
-  const { f, r } = setup(); const bundle = await f.bundle(1, db => db.exec("UPDATE SyncInfo SET lastSync=1800000000")); r.receiver.acceptBundle(bundle.bundleDir);
+  // Unix milliseconds stay outside the accepted seconds window, so copy age must not verify them.
+  const { f, r } = setup(); const bundle = await f.bundle(1, db => db.exec("UPDATE SyncInfo SET lastSync=1800000000000")); r.receiver.acceptBundle(bundle.bundleDir);
   const result = await tool(r, async () => ({ content: [{ type: "text", text: JSON.stringify({ flights: r.db.listFlights() }) }] }))();
   const body = JSON.parse(result.content[0].text);
   expect(body.replica.snapshot_age_seconds).toBeTypeOf("number"); expect(body.freshness.status).toBe("unknown");
