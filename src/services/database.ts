@@ -480,7 +480,7 @@ SELECT * FROM (
 ${passenger}
 UNION ALL
 ${followed}
-) ORDER BY departureScheduleGateOriginal ASC LIMIT ? OFFSET ?`;
+) ORDER BY departureScheduleGateOriginal ASC, id ASC LIMIT ? OFFSET ?`;
       const binds = [
         ownerId, windowStart, windowEnd,
         ownerId, windowStart, windowEnd, ownerId,
