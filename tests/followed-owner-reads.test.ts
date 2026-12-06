@@ -561,3 +561,69 @@ describe("tool descriptions", () => {
     );
   });
 });
+
+describe("getFlightStatus boarding fields appear only when stored", () => {
+  const addBoardingColumns = () =>
+    sql.exec(
+      "ALTER TABLE Flight ADD COLUMN departureBoardingStatus TEXT; ALTER TABLE Flight ADD COLUMN departureBoardingLastUpdated INTEGER;"
+    );
+  const setBoarding = (flightId: string, status: string | null, updated: number | null) =>
+    sql
+      .prepare("UPDATE Flight SET departureBoardingStatus = ?, departureBoardingLastUpdated = ? WHERE id = ?")
+      .run(status, updated, flightId);
+
+  it("omits both keys when the columns are blank", () => {
+    addBoardingColumns();
+    insertFlight(FOLLOWED, { number: "500", departureTs: at(3) });
+    link(FOLLOWED, { passenger: 0 });
+    setBoarding(FOLLOWED, "  ", null);
+
+    const status = db.getFlightStatus("AA500")!;
+    expect(status).not.toHaveProperty("departure_boarding_status");
+    expect(status).not.toHaveProperty("departure_boarding_updated_at");
+  });
+
+  it("omits both keys when the columns do not exist", () => {
+    insertFlight(FOLLOWED, { number: "500", departureTs: at(3) });
+    link(FOLLOWED, { passenger: 0 });
+
+    const status = db.getFlightStatus("AA500")!;
+    expect(status.flight_number).toBe("500");
+    expect(status).not.toHaveProperty("departure_boarding_status");
+  });
+
+  it("returns trimmed status and ISO update time when present", () => {
+    addBoardingColumns();
+    insertFlight(FOLLOWED, { number: "500", departureTs: at(3) });
+    link(FOLLOWED, { passenger: 0 });
+    setBoarding(FOLLOWED, " Boarding ", NOW_SECONDS - 60);
+
+    const status = db.getFlightStatus("AA500")!;
+    expect(status.departure_boarding_status).toBe("Boarding");
+    expect(status.departure_boarding_updated_at).toBe("2026-12-06T11:59:00.000Z");
+  });
+
+  it("returns the status alone when only the status is stored", () => {
+    addBoardingColumns();
+    insertFlight(PASSENGER, { number: "120", departureTs: at(1) });
+    link(PASSENGER);
+    setBoarding(PASSENGER, "Final call", 0);
+
+    const status = db.getFlightStatus("AA120")!;
+    expect(status.departure_boarding_status).toBe("Final call");
+    expect(status).not.toHaveProperty("departure_boarding_updated_at");
+  });
+
+  it("tool description says absent boarding fields are normal and not to report them", () => {
+    const entries = new Map<string, { description?: string }>();
+    const server = {
+      registerTool(name: string, config: { description?: string }): void {
+        entries.set(name, config);
+      },
+    } as unknown as McpServer;
+    registerFlightStatusTools(server, db);
+    const description = entries.get("flighty_get_flight_status")?.description ?? "";
+    expect(description).toContain("departure_boarding_status");
+    expect(description).toMatch(/do not mention missing boarding data/i);
+  });
+});

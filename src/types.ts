@@ -115,6 +115,10 @@ export interface FlightStatusRecord {
   delay_forecast_mean_min: number | null;
   aircraft: string | null;
   tail_number: string | null;
+  /** Present only when Flighty has stored a boarding status (rare). */
+  departure_boarding_status?: string;
+  /** Present only when Flighty has stored a boarding update time. UTC ISO. */
+  departure_boarding_updated_at?: string;
 }
 
 export interface DelayForecastRecord {

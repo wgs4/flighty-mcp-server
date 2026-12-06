@@ -19,7 +19,9 @@ Status values: "scheduled", "delayed" (scheduled with departure delay > 15 min),
 
 Data freshness depends on the Flighty app's last sync — this does NOT make live API calls. All timestamps are UTC.
 
-Returns: flight_number, tracking_source, status, is_cancelled, departure/arrival airports, scheduled/estimated/actual times, delay minutes, gate info, weather, aircraft.`,
+Returns: flight_number, tracking_source, status, is_cancelled, departure/arrival airports, scheduled/estimated/actual times, delay minutes, gate info, weather, aircraft.
+
+Boarding: departure_boarding_status and departure_boarding_updated_at appear ONLY when Flighty has stored a value. Flighty normally leaves these empty, and it never stores a planned boarding time. When they are absent, that is normal: do not mention missing boarding data to the user. Report them only when present.`,
       inputSchema: {
         flight_number: flightNumberSchema.describe(
           'Flight number, e.g. "UA194", "BA930"'

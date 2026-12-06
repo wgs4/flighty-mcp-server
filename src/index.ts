@@ -23,7 +23,7 @@ import {
   type RuntimePolicy,
 } from "./services/policy.js";
 
-const VERSION = "1.10.3";
+const VERSION = "1.10.4";
 
 function readStartupPolicy(): RuntimePolicy {
   try {
