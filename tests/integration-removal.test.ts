@@ -86,7 +86,7 @@ afterEach(async () => {
 
 describe("integrated SQLite and actual MCP removal", () => {
   it.each([["UserFlight", IDS.flight], ["UserManualFlight", IDS.manual]])(
-    "looks up owner's followed row in %s and preserves read passenger semantics", async (table, id) => {
+    "looks up owner's followed row in %s for removal and owner reads", async (table, id) => {
       mutate(raw => {
         raw.prepare(`UPDATE ${table} SET isMyFlight=0 WHERE flightId=? AND userId=?`).run(id, IDS.owner);
         raw.prepare(`INSERT INTO ${table} VALUES (?, ?, 'friend', NULL, 1)`).run(IDS.friend, id);
@@ -95,7 +95,9 @@ describe("integrated SQLite and actual MCP removal", () => {
         raw.prepare("INSERT INTO Ticket VALUES (?, ?, '9Z', 'middle', 'economy', 'FRIEND-SECRET', 'friend')").run(id, IDS.friend);
       });
       await connect();
-      expect(db.getFlight({ flight_id: id })).toBeNull();
+      const seen = db.getFlight({ flight_id: id });
+      expect(seen).toMatchObject({ id, tracking_source: "owner_followed", booking_reference: "OWNER-FOLLOW-PNR", seat_number: "2B" });
+      expect(JSON.stringify(seen)).not.toContain("FRIEND-SECRET");
       const p = await preview(id);
       expect(p).toMatchObject({ local_record: "followed", local_identity: "signed_in_owner", owner_label: "signed_in_owner" });
       expect(p.flight.owner_identity.user_id).toBe(IDS.owner);

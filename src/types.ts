@@ -88,8 +88,11 @@ export interface AirlineRecord {
   formattedPhone: string | null;
 }
 
+export type OwnerTrackingSource = "owner_passenger" | "owner_followed";
+
 export interface FlightStatusRecord {
   flight_number: string;
+  tracking_source: OwnerTrackingSource;
   status: "scheduled" | "delayed" | "taxi_out" | "in_air" | "landed" | "cancelled" | "unknown";
   phase: FlightPhase;
   phase_reason: string;
@@ -116,6 +119,7 @@ export interface FlightStatusRecord {
 
 export interface DelayForecastRecord {
   flight_number: string;
+  tracking_source: OwnerTrackingSource;
   route: string;
   observations: number;
   mean_delay_minutes: number | null;
@@ -188,7 +192,7 @@ export interface SearchFlightsParams {
   limit?: number;
 }
 
-export type TrackingSource = "owner_passenger" | "owner_followed" | "cached_shared_passenger";
+export type TrackingSource = OwnerTrackingSource | "cached_shared_passenger";
 export type FlightPhase = "scheduled" | "taxi_out" | "airborne" | "taxi_in" | "at_gate" | "cancelled" | "unknown";
 
 export interface TrackingAssociation {

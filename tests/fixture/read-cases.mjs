@@ -2,18 +2,38 @@ import assert from "node:assert/strict";
 import { IDS } from "./create.mjs";
 
 export const READ_CASES = [
-  ["flighty_about", {}, (body) => assert.equal(body.version, "1.10.2")],
+  ["flighty_about", {}, (body) => assert.equal(body.version, "1.10.3")],
   ["flighty_list_flights", {}, (body) => {
     assert.equal(body.count, 2);
     assert.deepEqual(new Set(body.results.map((flight) => flight.id)), new Set([IDS.flight, IDS.manual]));
   }],
-  ["flighty_current_flights", {}, (body) => assert.equal(body.count, 2)],
+  ["flighty_current_flights", {}, (body) => {
+    assert.deepEqual(body.results.map((flight) => [flight.id, flight.tracking_source]), [
+      [IDS.flight, "owner_passenger"],
+      [IDS.manual, "owner_passenger"],
+      [IDS.followed, "owner_followed"],
+    ]);
+  }],
   ["flighty_get_flight", { flight_id: IDS.flight }, (body) => {
     assert.equal(body.result.id, IDS.flight);
     assert.equal(body.result.booking_reference, "SYNTHETIC-PNR");
+    assert.equal(body.result.tracking_source, "owner_passenger");
+  }],
+  ["flighty_get_flight", { flight_id: IDS.followed }, (body) => {
+    assert.equal(body.result.id, IDS.followed);
+    assert.equal(body.result.tracking_source, "owner_followed");
+    assert.equal(body.result.booking_reference, "SYNTHETIC-FOLLOW-PNR");
+  }],
+  ["flighty_get_flight", { flight_number: "ZZ104" }, (body) => {
+    assert.equal(body.result.id, IDS.followed);
+    assert.equal(body.result.tracking_source, "owner_followed");
   }],
   ["flighty_search_flights", { airline: "ZZ", departure_airport: "AAA" }, (body) => assert.equal(body.count, 1)],
-  ["flighty_get_flight_status", { flight_number: "ZZ101" }, (body) => assert.equal(body.result.departure_gate, "A1")],
+  ["flighty_get_flight_status", { flight_number: "ZZ101" }, (body) => {
+    assert.equal(body.result.departure_gate, "A1");
+    assert.equal(body.result.tracking_source, "owner_passenger");
+  }],
+  ["flighty_get_flight_status", { flight_number: "ZZ104" }, (body) => assert.equal(body.result.tracking_source, "owner_followed")],
   ["flighty_get_tracking_status", { flight_id: IDS.followed }, (body) => {
     assert.equal(body.result.flight.id, IDS.followed);
     assert.equal(body.result.associations[0].tracking_source, "owner_followed");
@@ -24,7 +44,14 @@ export const READ_CASES = [
     assert.equal(body.result.same_tail, null);
     assert.equal(body.result.min_connection_time_minutes, 30);
   }],
-  ["flighty_get_delay_forecast", { flight_number: "ZZ101" }, (body) => assert.equal(body.observations, 100)],
+  ["flighty_get_delay_forecast", { flight_number: "ZZ101" }, (body) => {
+    assert.equal(body.observations, 100);
+    assert.equal(body.tracking_source, "owner_passenger");
+  }],
+  ["flighty_get_delay_forecast", { flight_number: "ZZ104" }, (body) => {
+    assert.equal(body.observations, 100);
+    assert.equal(body.tracking_source, "owner_followed");
+  }],
   ["flighty_get_flight_stats", {}, (body) => assert.equal(body.total_flights, 2)],
   ["flighty_get_connections", {}, (body) => {
     assert.equal(body.count, 1);
@@ -40,7 +67,7 @@ export const READ_CASES = [
 ];
 
 export const WRITE_NAMES = ["flighty_add_flight", "flighty_follow_flight", "flighty_remove_flight"];
-export const READ_NAMES = READ_CASES.map(([name]) => name).sort();
+export const READ_NAMES = [...new Set(READ_CASES.map(([name]) => name))].sort();
 
 export function parseToolResult(result) {
   assert.notEqual(result.isError, true, "Tool must succeed against synthetic data.");

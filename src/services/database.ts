@@ -29,6 +29,7 @@ import type {
   AirlineRecord,
   FlightStatusRecord,
   DelayForecastRecord,
+  OwnerTrackingSource,
   ConnectionRecord,
   FlightStatsRecord,
   ListFlightsParams,
@@ -110,6 +111,10 @@ function buildFlightDict(row: Record<string, unknown>): FlightRecord {
     }
   }
   return d as unknown as FlightRecord;
+}
+
+function ownerTrackingSource(value: unknown): OwnerTrackingSource {
+  return value === "owner_followed" ? "owner_followed" : "owner_passenger";
 }
 
 // Unifies Flight + ManualFlight and UserFlight + UserManualFlight via CTEs.
@@ -445,16 +450,41 @@ export class FlightyDatabase {
       const windowSeconds = 24 * 60 * 60;
       const limit = params.limit ?? DEFAULT_PAGE_LIMIT;
       const offset = params.offset ?? 0;
+      const windowStart = now - windowSeconds;
+      const windowEnd = now + windowSeconds;
 
-      let query = FLIGHT_BASE_QUERY + " AND uf.userId = ?";
-      query += " AND f.departureScheduleGateOriginal >= ? AND f.departureScheduleGateOriginal <= ?";
-      query += " ORDER BY f.departureScheduleGateOriginal ASC LIMIT ? OFFSET ?";
+      // Passenger rows and owner-followed rows share one departure order.
+      // A flight the owner both flies and follows is kept once, as passenger,
+      // before LIMIT/OFFSET so a duplicate cannot consume a page slot.
+      const baseSelect = FLIGHT_BASE_QUERY.slice(FLIGHT_UNION_CTE.length).trimStart();
+      const selectWithSource = (source: OwnerTrackingSource) =>
+        baseSelect.replace(
+          "SELECT\n    f.id,",
+          `SELECT\n    '${source}' AS tracking_source,\n    f.id,`
+        );
+      const inWindow =
+        " AND uf.userId = ? AND f.departureScheduleGateOriginal >= ? AND f.departureScheduleGateOriginal <= ?";
+      const passenger = selectWithSource("owner_passenger") + inWindow;
+      const followed = selectWithSource("owner_followed")
+        .replace("AND uf.isMyFlight = 1", "AND uf.isMyFlight = 0") +
+        inWindow +
+        ` AND NOT EXISTS (
+          SELECT 1 FROM user_flights_combined uf_pass
+          WHERE uf_pass.flightId = f.id
+            AND uf_pass.userId = ?
+            AND uf_pass.deleted IS NULL
+            AND uf_pass.isMyFlight = 1
+        )`;
+      const query = `${FLIGHT_UNION_CTE}
+SELECT * FROM (
+${passenger}
+UNION ALL
+${followed}
+) ORDER BY departureScheduleGateOriginal ASC, id ASC LIMIT ? OFFSET ?`;
       const binds = [
-        ownerId,
-        now - windowSeconds,
-        now + windowSeconds,
-        limit,
-        offset,
+        ownerId, windowStart, windowEnd,
+        ownerId, windowStart, windowEnd, ownerId,
+        limit, offset,
       ];
       const rows = db.prepare(query).all(...binds) as Record<string, unknown>[];
       return rows.map(buildFlightDict);
@@ -736,11 +766,17 @@ export class FlightyDatabase {
     const db = this.getDb();
     try {
       const ownerId = this.getOwnerUserId(db);
-      let query = FLIGHT_BASE_QUERY + " AND uf.userId = ?";
+      let query = FLIGHT_BASE_QUERY
+        .replace(
+          "SELECT\n    f.id,",
+          "SELECT\n    CASE WHEN uf.isMyFlight = 1 THEN 'owner_passenger' ELSE 'owner_followed' END AS tracking_source,\n    f.id,"
+        )
+        .replace("AND uf.isMyFlight = 1", "AND uf.isMyFlight IN (0, 1)")
+        + " AND uf.userId = ?";
       const binds: (string | number | null)[] = [ownerId];
 
       if (hasId) {
-        query += " AND f.id = ?";
+        query += " AND f.id = ? ORDER BY uf.isMyFlight DESC LIMIT 1";
         binds.push(params.flight_id!.trim());
       } else {
         // Users pass "AA179" or "179" — database stores just "179" with airline in a separate table.
@@ -754,7 +790,9 @@ export class FlightyDatabase {
           query += " AND f.number = ?";
           binds.push(raw);
         }
-        query += " ORDER BY f.departureScheduleGateOriginal DESC LIMIT 1";
+        // Most recent departure across passenger and followed rows. An equal
+        // departure keeps the passenger row (isMyFlight 1 sorts first).
+        query += " ORDER BY f.departureScheduleGateOriginal DESC, uf.isMyFlight DESC LIMIT 1";
       }
 
       const row = db.prepare(query).get(...binds) as
@@ -871,6 +909,7 @@ export class FlightyDatabase {
 
     return {
       flight_number: flight.flight_number,
+      tracking_source: ownerTrackingSource(flight.tracking_source),
       status,
       phase: timing.phase,
       phase_reason: timing.phase_reason,
@@ -909,6 +948,7 @@ export class FlightyDatabase {
 
     return {
       flight_number: flight.flight_number,
+      tracking_source: ownerTrackingSource(flight.tracking_source),
       route: `${flight.departure_airport_iata} -> ${flight.arrival_airport_iata}`,
       observations: obs,
       mean_delay_minutes: flight.delay_forecast_mean_min,

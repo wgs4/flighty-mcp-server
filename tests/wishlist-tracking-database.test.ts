@@ -413,3 +413,80 @@ describe("review regressions: cache provenance, MCT and raw status evidence", ()
     expect(before!.flight).not.toHaveProperty("timing");
   });
 });
+
+describe("owner followed rows in the four direct read tools", () => {
+  function inWindow() {
+    update(IDS.flight, { departureScheduleGateOriginal: at(-120) });
+    update(IDS.manual, { departureScheduleGateOriginal: at(180) }, "ManualFlight");
+    update(IDS.followed, { departureScheduleGateOriginal: at(60) });
+    update(IDS.friendFlight, { departureScheduleGateOriginal: at(30) });
+  }
+
+  it("returns owner passenger and followed flights once, in departure order, and pages after dedupe", () => {
+    inWindow();
+    link(IDS.flight, IDS.owner, 0);
+    cloneFlight(OTHER);
+    update(OTHER, { number: "909", departureScheduleGateOriginal: at(90) });
+    link(OTHER, IDS.friend, 0);
+    cloneFlight(THIRD);
+    update(THIRD, { number: "808", departureScheduleGateOriginal: at(60 * 30) });
+    link(THIRD, IDS.owner, 0);
+
+    expect(db.currentFlights().map((row) => [row.id, row.tracking_source])).toEqual([
+      [IDS.flight, "owner_passenger"],
+      [IDS.followed, "owner_followed"],
+      [IDS.manual, "owner_passenger"],
+    ]);
+    expect(db.currentFlights({ limit: 2, offset: 0 }).map((row) => row.id)).toEqual([IDS.flight, IDS.followed]);
+    expect(db.currentFlights({ limit: 2, offset: 2 }).map((row) => row.id)).toEqual([IDS.manual]);
+    expect(db.listFlights().map((row) => row.id)).not.toContain(IDS.followed);
+    expect(db.listFlights().some((row) => row.tracking_source)).toBe(false);
+    expect(db.searchFlights({ airline: "ZZ" }).map((row) => row.id)).not.toContain(IDS.followed);
+    expect(db.getFlightStats().total_flights).toBe(2);
+  });
+
+  it("reads an owner followed flight by id or number and prefers the passenger row", () => {
+    inWindow();
+    expect(db.getFlight({ flight_id: IDS.followed })).toMatchObject({
+      id: IDS.followed, tracking_source: "owner_followed", booking_reference: "SYNTHETIC-FOLLOW-PNR",
+    });
+    expect(db.getFlight({ flight_id: IDS.friendFlight })).toBeNull();
+    link(IDS.friendFlight, IDS.friend, 0);
+    expect(db.getFlight({ flight_id: IDS.friendFlight })).toBeNull();
+    expect(db.getFlight({ flight_number: "ZZ103" })).toBeNull();
+
+    update(IDS.flight, { number: "500", departureScheduleGateOriginal: at(-500) });
+    update(IDS.followed, { number: "500", departureScheduleGateOriginal: at(-100) });
+    update(IDS.friendFlight, { number: "500", departureScheduleGateOriginal: at(0) });
+    expect(db.getFlight({ flight_number: "ZZ500" })).toMatchObject({ id: IDS.followed, tracking_source: "owner_followed" });
+    expect(db.getFlight({ flight_number: "500" })).toMatchObject({ id: IDS.followed, tracking_source: "owner_followed" });
+    expect(db.getFlightStatus("ZZ500")).toMatchObject({ tracking_source: "owner_followed", flight_number: "500" });
+    expect(db.getDelayForecast("ZZ500")).toMatchObject({ tracking_source: "owner_followed", observations: 100 });
+
+    update(IDS.followed, { departureScheduleGateOriginal: at(-500) });
+    expect(db.getFlight({ flight_number: "zz-500" })).toMatchObject({ id: IDS.flight, tracking_source: "owner_passenger" });
+    expect(db.getFlightStatus("ZZ500")!.tracking_source).toBe("owner_passenger");
+    expect(db.getDelayForecast("ZZ500")!.tracking_source).toBe("owner_passenger");
+
+    link(IDS.followed, IDS.owner, 1);
+    expect(db.getFlight({ flight_id: IDS.followed })).toMatchObject({
+      id: IDS.followed, tracking_source: "owner_passenger", booking_reference: "SYNTHETIC-FOLLOW-PNR",
+    });
+    update(IDS.followed, { departureScheduleGateOriginal: at(60) });
+    expect(db.currentFlights().find((row) => row.id === IDS.followed)!.tracking_source).toBe("owner_passenger");
+  });
+
+  it("includes a followed ManualFlight and hides a deleted followed membership", () => {
+    inWindow();
+    sql.prepare("UPDATE UserManualFlight SET isMyFlight = 0 WHERE flightId = ?").run(IDS.manual);
+    expect(db.getFlight({ flight_id: IDS.manual })).toMatchObject({ id: IDS.manual, tracking_source: "owner_followed" });
+    expect(db.currentFlights().find((row) => row.id === IDS.manual)!.tracking_source).toBe("owner_followed");
+    expect(db.listFlights().map((row) => row.id)).not.toContain(IDS.manual);
+
+    sql.prepare("UPDATE UserFlight SET deleted = 1 WHERE flightId = ?").run(IDS.followed);
+    expect(db.getFlight({ flight_id: IDS.followed })).toBeNull();
+    expect(db.currentFlights().some((row) => row.id === IDS.followed)).toBe(false);
+    expect(db.getFlightStatus("ZZ104")).toBeNull();
+    expect(db.getDelayForecast("ZZ104")).toBeNull();
+  });
+});
