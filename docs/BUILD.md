@@ -12,7 +12,7 @@ npm test
 
 The build compiles into a fresh temporary directory and replaces `build/` only after a successful compile. Old output stays recoverable under `.cache/flighty-build/`. It cannot leak stale files into a successful build. `npm run clean` uses `trash`; it preserves the output if that utility is unavailable. Git remains the source backup.
 
-`npm test` builds source and runs Vitest. Existing token, database-owner, airline and write coverage lives under `tests/`. All test defaults are synthetic. The stdio test exercises all 14 local read handlers and checks the exact 17-tool default and 14-tool read-only inventories; replica inventory (19/16) is covered by runtime fixture tests. Fetch and socket calls are blocked; plist reads are mocked. Tests do not use the installed app, real credentials, or real API.
+`npm test` builds source and runs Vitest. Existing token, database-owner, airline and write coverage lives under `tests/`. All test defaults are synthetic. The stdio test exercises all 14 local read handlers and checks the exact 18-tool default and 14-tool read-only inventories; replica inventory (19/16) is covered by runtime fixture tests. Fetch and socket calls are blocked; plist reads are mocked. Tests do not use the installed app, real credentials, or real API.
 
 For final acceptance, run the executable verifier against the installed build:
 
@@ -20,7 +20,7 @@ For final acceptance, run the executable verifier against the installed build:
 node tests/verify-stdio.mjs --entry /path/to/flighty-live/build/index.js --fixture-directory /absolute/job/fixture
 ```
 
-It creates a uniquely named synthetic database below the requested fixture directory, starts that entry point over MCP stdio with `FLIGHTY_DB_PATH`, checks all reads, normalized policy values, bad-policy startup rejection, and mocked removal preview/confirm/replay. The integrated implementation passes all five check groups, including passenger, followed and uncached UUID removal; expiry, identity/preview binding and failed-request consumption also have unit/integration coverage. `--checks reads` selects the baseline inventory/read checks. Fixture cleanup uses `trash`; generated files are retained if trash is unavailable.
+It creates a uniquely named synthetic database below the requested fixture directory, starts that entry point over MCP stdio with `FLIGHTY_DB_PATH`, checks all reads, normalized policy values, bad-policy startup rejection, and mocked removal preview/confirm/replay. The integrated implementation includes a seat-only inventory check and exercises six check groups, including passenger, followed and uncached UUID removal; expiry, identity/preview binding and failed-request consumption also have unit/integration coverage. `--checks reads` selects the baseline inventory/read checks. Fixture cleanup uses `trash`; generated files are retained if trash is unavailable.
 
 To retain a reusable fixture without running verification:
 

@@ -43,12 +43,13 @@ it("actual replica stdio serves all original cached reads, preserves three write
     const status = await client.callTool({ name: "flighty_operation_status", arguments: { operation_id: id } }); expect(JSON.parse((status.content as any[])[0].text).status).toBe("pending");
   });
 });
-it("replica read-only retains honest copy/status actions and unavailable-cache about/error paths", async () => {
+it.each(["1", "seat-only"])("replica policy %s retains read-only copy/status and unavailable-cache paths", async policy => {
   const f = await setup(false);
-  await session(f, "1", async client => {
+  await session(f, policy, async client => {
     const listed = await client.listTools(); expect(listed.tools).toHaveLength(16);
-    for (const name of WRITE_NAMES) expect(listed.tools.some(t => t.name === name)).toBe(false);
+    for (const name of [...WRITE_NAMES, "flighty_set_seat"]) expect(listed.tools.some(t => t.name === name)).toBe(false);
     const about = await client.callTool({ name: "flighty_about", arguments: {} }); expect(about.isError).not.toBe(true);
+    expect(parseToolResult(about).mode).toBe("read-only");
     const missing = await client.callTool({ name: "flighty_list_flights", arguments: {} }); expect(missing.isError).toBe(true);
     const copy = await client.callTool({ name: "flighty_request_copy", arguments: {} }); const body = JSON.parse((copy.content as any[])[0].text);
     expect(body.action).toBe("copy_refresh"); expect(body.status).toBe("pending"); expect(body.operation_id).toBeTruthy();

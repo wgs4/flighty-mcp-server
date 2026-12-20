@@ -78,7 +78,7 @@ Restart the client after adding the config.
 
 ## Read-Only Mode
 
-The local wishlist extension exposes 17 tools by default (14 reads and 3 writes), including three that modify your Flighty account: `flighty_add_flight`, `flighty_follow_flight`, and `flighty_remove_flight`. If you only want Claude to read your flight data, you can disable the write tools so they don't appear in `tools/list` at all — the safest way to cap the blast radius.
+The local wishlist extension exposes 18 tools by default (14 reads and 4 writes). The account writes are `flighty_set_seat`, `flighty_add_flight`, `flighty_follow_flight`, and `flighty_remove_flight`. If you only want Claude to read your flight data, you can disable the write tools so they don't appear in `tools/list` at all — the safest way to cap the blast radius.
 
 **Claude Desktop (`.mcpb`):** during install, check the **Read-Only Mode** box. You can toggle it later from the extension's settings.
 
@@ -96,7 +96,7 @@ The local wishlist extension exposes 17 tools by default (14 reads and 3 writes)
 }
 ```
 
-After trimming, case-insensitive `1/true/yes/on` enables read-only mode; `0/false/no/off`, empty or unset enables writes. Other values refuse startup. Read-only removes exactly `flighty_add_flight`, `flighty_follow_flight` and `flighty_remove_flight`, leaving 14 local tools or 16 replica tools; API methods also reject writes. Replica copy requests remain available and require their own configured capability. Restart the server to change policy. `flighty_about` reports the mode. God mode (writes enabled) remains the default.
+After trimming, case-insensitive `1/true/yes/on` enables read-only mode. The local Mac also accepts `seat-only` for reads and guarded seat changes. Values `0/false/no/off`, empty or unset enable all writes. Other values refuse startup. Read-only hides all account writes and blocks them in the API, leaving 14 local tools or 16 replica tools. Replica copy requests remain available and require their own configured capability. Restart the server to change policy. `flighty_about` reports the mode. God mode (writes enabled) remains the default.
 
 ## Friend-Share Installs
 
@@ -118,7 +118,7 @@ You can find the right userId by querying `SELECT userId, COUNT(*) FROM UserFlig
 
 ## Tools
 
-Local mode: 17 tools (14 reads, including about, plus 3 guarded account writes). Replica mode: 19 default / 16 read-only, adding `flighty_operation_status` and `flighty_request_copy`; the latter queues a cache copy and is not a read-only action. Read-only hides exactly the three write tools. The earlier source baseline had 15 default / 12 read-only tools.
+Local mode: 18 tools (14 reads, including about, plus 4 guarded account writes). Replica mode: 19 default / 16 read-only, adding `flighty_operation_status` and `flighty_request_copy`; the latter queues a cache copy and is not a read-only action. Read-only hides all account write tools. The earlier source baseline had 15 default / 12 read-only tools.
 
 ### Flight Management
 
@@ -130,6 +130,7 @@ Local mode: 17 tools (14 reads, including about, plus 3 guarded account writes).
 | `flighty_search_flights` | Search your flight history by airline, airports, or date range |
 | `flighty_add_flight` | Add a flight by code and date (e.g., "DL10" on "2026-04-20"). Syncs to all devices |
 | `flighty_follow_flight` | Follow a flight without being a passenger (e.g., tracking someone's flight). Syncs to all devices |
+| `flighty_set_seat` | Preview and confirm a passenger seat change in Flighty (local Mac only) |
 | `flighty_remove_flight` | Remove a flight by UUID. Permanent deletion across all devices |
 
 ### Flight Intelligence
@@ -313,6 +314,16 @@ Follows a flight without marking yourself as a passenger — use this to track s
 **Returns:** The server-side flight UUID on success, or an error if the flight isn't found for that date.
 
 ---
+
+### flighty_set_seat
+
+Use the exact passenger `flight_id` UUID and a `seat_number` such as `12A`. Optionally supply `seat_position` (window, middle, aisle) and `cabin_class` (economy, premiumEconomy, business, first, crew, privateJet). This edits Flighty only. It cannot reserve a seat with an airline.
+
+Check the preview and repeat the arguments with its single-use `confirm_code` within five minutes. The Mac keeps hashed confirmation data in a private cache across gateway requests. A new preview replaces the previous code for that flight. Only the signed-in passenger account is eligible. Overrides, followed flights, manual flights, pending local changes and sync markers older than 15 minutes are rejected. Open Flighty and let it sync first, especially after edits on another device.
+
+The sync action sends the full ticket. Omitted values, booking reference and trip reason come from the local snapshot. Concurrent edits on other devices may be overwritten. A submitted request still needs verification with `flighty_get_flight` after app sync. Check before retrying a failed request.
+
+For a local gateway that should allow only seat edits alongside reads, set `FLIGHTY_READ_ONLY=seat-only` (15 tools). Boolean read-only mode still hides every account write. The Linux replica does not offer seat editing.
 
 ### flighty_remove_flight
 

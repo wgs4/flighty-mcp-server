@@ -3,6 +3,8 @@ import {
   FLIGHTY_USER_AGENT,
   getFlightyBuildToken,
 } from "../constants.js";
+import type { SeatTarget } from "./seat.js";
+import { cabins, positions, reasons, ticketSchema, type Ticket } from "./ticket.js";
 import { readFlightyAuthToken } from "./auth-token.js";
 import { readFlightySyncUrl } from "./sync-token.js";
 import { assertFlightNumber, assertIsoDate, assertUuid } from "./bounds.js";
@@ -182,7 +184,7 @@ export class FlightyApi {
     return this.jwt;
   }
 
-  private getHeaders(): Record<string, string> {
+  private getHeaders(token?: string): Record<string, string> {
     const buildToken = this.getBuildToken();
     if (!buildToken) {
       throw new RequestSafetyError(
@@ -190,7 +192,7 @@ export class FlightyApi {
       );
     }
     return {
-      Authorization: `Bearer ${this.getJwt()}`,
+      Authorization: `Bearer ${token ?? this.getJwt()}`,
       "x-flighty-build-token": buildToken,
       "Content-Type": "application/x-protobuf",
       Accept: "application/x-protobuf",
@@ -249,7 +251,7 @@ export class FlightyApi {
 
   private async rejectHttpError(
     response: Response,
-    action: "search" | "subscribe" | "follow" | "delete"
+    action: "search" | "subscribe" | "follow" | "delete" | "seat"
   ): Promise<void> {
     if (response.status >= 300 && response.status < 400) {
       void cancelBody(response);
@@ -319,6 +321,44 @@ export class FlightyApi {
       },
     }, async (response) => {
       await this.rejectHttpError(response, isPassenger ? "subscribe" : "follow");
+    });
+  }
+
+  private syncTimestamp(): Buffer {
+    const now = Date.now();
+    return Buffer.concat([
+      encodeVarintField(1, Math.floor(now / 1000)),
+      encodeVarintField(2, (now % 1000) * 1000000),
+    ]);
+  }
+
+  async setSeat(target: SeatTarget, proposed: Ticket): Promise<void> {
+    if (this.policy.mode !== "seat-only") assertWritesEnabled(this.policy);
+    const id = assertUuid(target.flight.flightId, "Flight id");
+    assertAllowedSyncUrl(target.syncUrl, this.policy.extraSyncHosts);
+    const url = new URL(target.syncUrl);
+    if (url.origin !== FLIGHTY_API_BASE || url.pathname !== "/v1/sync/full" || !url.search || url.hash) {
+      throw new RequestSafetyError("Unrecognized Flighty ticket sync endpoint.");
+    }
+    const ticket = ticketSchema.parse(proposed);
+    // Sync change oneof #24 is TicketInfoAction. It replaces the ticket,
+    // including optional fields. Encode explicit enum zeroes (e.g. aisle).
+    const fields = [encodeStringField(1, id)];
+    if (ticket.pnr !== null) fields.push(encodeStringField(2, ticket.pnr));
+    fields.push(encodeStringField(3, ticket.seatNumber));
+    if (ticket.seatPosition !== null) fields.push(encodeVarintField(4, positions.indexOf(ticket.seatPosition)));
+    if (ticket.cabinClass !== null) fields.push(encodeVarintField(5, cabins.indexOf(ticket.cabinClass)));
+    if (ticket.flightReason !== null) fields.push(encodeVarintField(6, reasons.indexOf(ticket.flightReason)));
+    const entry = Buffer.concat([
+      encodeMessageField(1, this.syncTimestamp()),
+      encodeMessageField(24, Buffer.concat(fields)),
+    ]);
+    await this.send(withFastFlightSync(target.syncUrl), {
+      method: "POST",
+      headers: this.getHeaders(target.token),
+      body: encodeMessageField(1, entry),
+    }, async (response) => {
+      await this.rejectHttpError(response, "seat");
     });
   }
 
