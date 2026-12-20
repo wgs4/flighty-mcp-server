@@ -14,6 +14,7 @@ import { registerTrackingTools } from "./tools/tracking.js";
 import { runtimeMode, readConfig } from "./runtime/config.js";
 import { openLinux, type LinuxRuntime } from "./runtime/linux.js";
 import { registerRemoteWriteTools } from "./remote/client.js";
+import { registerSeatTool } from "./tools/seat.js";
 import { registerWriteTools } from "./tools/write.js";
 import { installToolSafety } from "./services/tool-safety.js";
 import {
@@ -23,7 +24,7 @@ import {
   type RuntimePolicy,
 } from "./services/policy.js";
 
-const VERSION = "1.10.4";
+const VERSION = "1.11.0";
 
 function readStartupPolicy(): RuntimePolicy {
   try {
@@ -35,7 +36,6 @@ function readStartupPolicy(): RuntimePolicy {
 }
 
 const policy = readStartupPolicy();
-const readOnly = !writesEnabled(policy);
 
 const server = new McpServer({
   name: "flighty-mcp-server",
@@ -49,6 +49,10 @@ try {
   console.error("Flighty runtime unavailable: invalid configuration or durable continuity. No automatic initialization.");
   process.exit(1);
 }
+// The replica has no authenticated local ticket context. Retain its read-only
+// inventory if a seat-only launcher ever points at it.
+const mode = runtime && policy.mode === "seat-only" ? "read-only" : policy.mode;
+const readOnly = mode === "read-only";
 const db = runtime?.db ?? new FlightyDatabase();
 installToolSafety(server, db, runtime ? { replicaReceiver: runtime.receiver, replicaBudget: runtime.config.budget } : undefined);
 registerFlightTools(server, db);
@@ -58,10 +62,13 @@ registerReferenceTools(server, db);
 registerStatsTools(server, db);
 registerConnectionTools(server, db);
 registerTrackingTools(server, db);
-if (!readOnly) {
-  if (runtime) registerRemoteWriteTools(server, { client: runtime.client, policy, macReceiptKey: runtime.macReceiptKey,
+if (runtime) {
+  if (writesEnabled(policy)) registerRemoteWriteTools(server, { client: runtime.client, policy, macReceiptKey: runtime.macReceiptKey,
     rememberRequest: request => runtime!.durable.remember(request) });
-  else registerWriteTools(server, db, new FlightyApi({ policy }));
+} else if (!readOnly) {
+  const api = new FlightyApi({ policy });
+  if (writesEnabled(policy)) registerWriteTools(server, db, api);
+  registerSeatTool(server, db.dbPath, api);
 }
 
 runtime?.durable.registerTools(server);
@@ -87,7 +94,7 @@ server.registerTool(
       repository: "https://github.com/CPLX/flighty-mcp-server",
       description: runtime ? "Verified cached replica reads and authenticated Mac mutation receipts. Copy refresh does not request upstream Flighty sync." :
         "MCP server for the Flighty flight tracking app. Reads flight data from Flighty's local database and syncs changes via Flighty's API.",
-      mode: readOnly ? "read-only" : "read-write",
+      mode,
       tools: {
         read: [
           "flighty_list_flights — list your flights (upcoming, by year, or all)",
@@ -109,9 +116,12 @@ server.registerTool(
               "(disabled — FLIGHTY_READ_ONLY is set. Unset it or uncheck the Read-Only Mode option in Claude Desktop to enable.)",
             ]
           : [
-              "flighty_add_flight — add a flight (syncs to all devices)",
-              "flighty_follow_flight — follow a flight without being a passenger (syncs to all devices)",
-              "flighty_remove_flight — preview a flight, then confirm removal (syncs to all devices)",
+              ...(runtime ? [] : ["flighty_set_seat — preview and confirm a passenger seat edit for device sync"]),
+              ...(writesEnabled(policy) ? [
+                "flighty_add_flight — add a flight (syncs to all devices)",
+                "flighty_follow_flight — follow a flight without being a passenger (syncs to all devices)",
+                "flighty_remove_flight — preview a flight, then confirm removal (syncs to all devices)",
+              ] : []),
             ],
       },
       runtime: runtime ? "replica" : "local",
@@ -138,7 +148,7 @@ async function main() {
   const protocolClose = transport.onclose;
   transport.onclose = () => { protocolClose?.(); void stop(); };
   console.error(
-    `Flighty MCP server running via stdio (${readOnly ? "read-only" : "read-write"} mode)`
+    `Flighty MCP server running via stdio (${mode} mode)`
   );
 }
 

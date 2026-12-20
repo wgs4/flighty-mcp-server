@@ -1,4 +1,4 @@
-export type AccessMode = "read-only" | "read-write";
+export type AccessMode = "seat-only" | "read-only" | "read-write";
 
 export type RuntimePolicy = {
   readonly mode: AccessMode;
@@ -45,7 +45,7 @@ const READ_ONLY_VALUES = new Set(["1", "true", "yes", "on"]);
 const WRITES_ENABLED_VALUES = new Set(["", "0", "false", "no", "off"]);
 
 export const READ_ONLY_POLICY_MESSAGE =
-  "Invalid FLIGHTY_READ_ONLY. Use 1, true, yes, or on for read-only, or 0, false, no, off, or leave it unset to allow writes. Refusing to start.";
+  "Invalid FLIGHTY_READ_ONLY. Use 1, true, yes, or on for read-only, seat-only for local seat changes only, or 0, false, no, off, or leave it unset to allow writes. Refusing to start.";
 
 export const EXTRA_SYNC_HOSTS_MESSAGE =
   "Invalid FLIGHTY_EXTRA_SYNC_HOSTS. Use a comma-separated list of exact hostnames, or leave it unset. Refusing to start.";
@@ -62,6 +62,7 @@ const HOSTNAME_PATTERN =
 
 export function parseReadOnlyMode(raw: string | undefined): AccessMode {
   const normalized = (raw ?? "").trim().toLowerCase();
+  if (normalized === "seat-only") return "seat-only";
   if (READ_ONLY_VALUES.has(normalized)) return "read-only";
   if (WRITES_ENABLED_VALUES.has(normalized)) return "read-write";
   throw new PolicyConfigError(READ_ONLY_POLICY_MESSAGE);

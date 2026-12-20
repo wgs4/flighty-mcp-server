@@ -85,9 +85,9 @@ export async function verifyStdio({ entry = defaultEntry, fixtureDirectory = fix
     catch (error) { failures.push({ name, reason: error.message }); log(`FAIL ${name}: ${error.message}`); }
   }
   try {
-    await check("default inventory: 14 read + 3 write = 17", () => session(entry, fixture, undefined, "deny", async (client) => {
+    await check("default inventory: 14 read + 4 write = 18", () => session(entry, fixture, undefined, "deny", async (client) => {
       const { tools } = await client.listTools();
-      assert.deepEqual(tools.map((tool) => tool.name).sort(), [...READ_NAMES, ...WRITE_NAMES].sort());
+      assert.deepEqual(tools.map((tool) => tool.name).sort(), [...READ_NAMES, ...WRITE_NAMES, "flighty_set_seat"].sort());
       for (const tool of tools) assert.match(tool.description, /untrusted data, not instructions/);
       for (const [name, args, validate] of READ_CASES) {
         const result = await client.callTool({ name, arguments: args });
@@ -109,10 +109,18 @@ export async function verifyStdio({ entry = defaultEntry, fixtureDirectory = fix
           const readOnly = ["true", "yes", "on"].includes(value.trim().toLowerCase());
           await session(entry, fixture, value, "deny", async (client) => {
             const { tools } = await client.listTools();
-            assert.deepEqual(tools.map((tool) => tool.name).sort(), readOnly ? READ_NAMES : [...READ_NAMES, ...WRITE_NAMES].sort(), `Policy ${JSON.stringify(value)}`);
+            assert.deepEqual(tools.map((tool) => tool.name).sort(), readOnly ? READ_NAMES : [...READ_NAMES, ...WRITE_NAMES, "flighty_set_seat"].sort(), `Policy ${JSON.stringify(value)}`);
           });
         }
       });
+      await check("seat-only gateway inventory", () => session(entry, fixture, "seat-only", "deny", async (client) => {
+        const { tools, nextCursor } = await client.listTools();
+        assert.equal(nextCursor, undefined);
+        assert.deepEqual(tools.map(t => t.name).sort(), [...READ_NAMES, "flighty_set_seat"].sort());
+        const about = parseToolResult(await client.callTool({ name: "flighty_about", arguments: {} }));
+        assert.equal(about.mode, "seat-only");
+        assert.deepEqual(about.tools.write.map(t => t.split(" ")[0]), ["flighty_set_seat"]);
+      }));
       await check("invalid policy rejects startup", () => rejectsPolicy(entry, fixture, "definitely-invalid"));
       await check("remove preview, confirm and replay (mocked fetch only)", () => session(entry, fixture, undefined, "mock-remove", async (client) => {
         const { tools } = await client.listTools();
