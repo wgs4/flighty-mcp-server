@@ -23,6 +23,7 @@ vi.mock("../src/services/sync-token.js", () => ({
 
 import type { FlightyDatabase } from "../src/services/database.js";
 import type { FlightyApi } from "../src/services/flighty-api.js";
+import { leg } from "./leg-fixture.js";
 import { registerWriteTools } from "../src/tools/write.js";
 
 const AIRLINE = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
@@ -38,7 +39,7 @@ function capture() {
   const tools = new Map<string, ToolHandler>();
   const schemas = new Map<string, z.ZodRawShape>();
   const lookupAirlines = vi.fn(() => [{ id: AIRLINE, name: "United Airlines", iata: "UA" }]);
-  const searchFlight = vi.fn(async () => FLIGHT);
+  const searchFlight = vi.fn(async () => [leg(FLIGHT)]);
   const subscribeFlight = vi.fn(async () => undefined);
   const followFlight = vi.fn(async () => undefined);
   const server = {
@@ -91,6 +92,9 @@ describe("write handlers", () => {
       date: "2026-06-15",
       airline: "United Airlines",
       server_flight_uuid: FLIGHT,
+      departure_airport: "AAA",
+      arrival_airport: "BBB",
+      departure_time: "2027-01-01T12:00:00.000Z",
       message:
         "Flight added to your Flighty account. It will appear on all your devices within seconds.",
     });

@@ -1,6 +1,7 @@
 import type { RemovalLocalRecord } from "../services/database.js";
 import { createHmac, createPublicKey, randomBytes, type KeyObject } from "node:crypto";
-import { findFlight, notFoundMessage, removalTarget, resolveRemoval, type WriteApi, type WriteDatabase } from "../tools/write.js";
+import { FlightRouteError, type FlightLeg } from "../services/flight-search.js";
+import { findFlight, legResult, notFoundMessage, parseRoute, removalTarget, resolveRemoval, type WriteApi, type WriteDatabase } from "../tools/write.js";
 import { assertFlightCode, assertIsoDate, assertUuid } from "../services/bounds.js";
 import { parseFlightCode, FlightyApi } from "../services/flighty-api.js";
 import { assertWritesEnabled, type RuntimePolicy } from "../services/policy.js";
@@ -196,7 +197,7 @@ export class MacExecutor {
         this.deps.boundary?.("preview");
         return stored.receipt;
       }
-      let serverUuid: string | undefined;
+      let leg: FlightLeg | undefined;
       let airlineName: string | undefined;
       if (op.kind === "add" || op.kind === "follow") {
         try {
@@ -225,11 +226,11 @@ export class MacExecutor {
                 return candidates;
               },
             };
-            const found = await findFlight(boundedDb, stepApi, airlineIata, flightNumber, date);
+            const found = await findFlight(boundedDb, stepApi, airlineIata, flightNumber, date, parseRoute(op));
             if (!found.match) return finish("failed", undefined, notFoundMessage(flightCode, date, found.candidates));
-            serverUuid = assertUuid(found.match.serverUuid); airlineName = found.match.airline.name;
+            assertUuid(found.match.leg.serverUuid); leg = found.match.leg; airlineName = found.match.airline.name;
           } finally { source.close(); }
-        } catch { return finish("failed", undefined, "Flight search failed before mutation dispatch."); }
+        } catch (error) { return finish("failed", undefined, error instanceof FlightRouteError ? error.message : "Flight search failed before mutation dispatch."); }
       }
       if (op.kind === "request-snapshot") {
         try {
@@ -298,13 +299,13 @@ export class MacExecutor {
           verifyRequest(stored.request, this.deps.callers, this.now());
           activity.assertActive();
           mutationInvoked = true;
-          if (op.kind === "add") return api.subscribeFlight(serverUuid!);
-          if (op.kind === "follow") return api.followFlight(serverUuid!);
+          if (op.kind === "add") return api.subscribeFlight(leg!.serverUuid);
+          if (op.kind === "follow") return api.followFlight(leg!.serverUuid);
           return api.deleteFlight(op.flight_id);
         }, options);
         if (op.kind === "add" || op.kind === "follow") {
           result = { status: op.kind === "add" ? "added" : "followed", flight_code: assertFlightCode(op.flight_code), date: op.date,
-            airline: airlineName!, server_flight_uuid: serverUuid!, message: "API accepted the request. Later app/replica reconciliation is not yet verified." };
+            airline: airlineName!, ...legResult(leg!), message: "API accepted the request. Later app/replica reconciliation is not yet verified." };
         } else {
           result = { status: "removed", flight_id: op.flight_id, message: "API accepted removal. Later app/replica reconciliation is not yet verified." };
         }

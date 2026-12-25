@@ -1,6 +1,8 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import {
+  AIRPORT_CODE_PATTERN,
+  assertAirportCode,
   assertConfirmCodeShape,
   assertFlightCode,
   assertIsoDate,
@@ -9,6 +11,11 @@ import {
   isRealIsoDate,
   UUID_PATTERN,
 } from "../services/bounds.js";
+import {
+  selectLeg,
+  type FlightLeg,
+  type FlightRoute,
+} from "../services/flight-search.js";
 import type { FlightyDatabase, RemovalLocalRecord } from "../services/database.js";
 import {
   FlightyApi,
@@ -35,9 +42,15 @@ export type WriteToolResult = {
 
 export type WriteDatabase = Pick<FlightyDatabase, "lookupAirlines" | "getRemovalFlight">;
 export type WriteApi = Pick<FlightyApi, "searchFlight" | "subscribeFlight" | "followFlight" | "deleteFlight">;
+export type AddFlightParams = {
+  flight_code: string;
+  date: string;
+  departure_airport?: string;
+  arrival_airport?: string;
+};
 export type WriteToolHandlers = {
-  add(params: { flight_code: string; date: string }): Promise<WriteToolResult>;
-  follow(params: { flight_code: string; date: string }): Promise<WriteToolResult>;
+  add(params: AddFlightParams): Promise<WriteToolResult>;
+  follow(params: AddFlightParams): Promise<WriteToolResult>;
   remove(params: { flight_id: string; confirm_code?: string }): Promise<WriteToolResult>;
 };
 
@@ -64,6 +77,16 @@ const isoDateSchema = z
   .refine(isRealIsoDate, "Date must be a real YYYY-MM-DD calendar date.")
   .describe('Departure date in YYYY-MM-DD format, e.g. "2026-04-15"');
 
+const airportSchema = (side: string) =>
+  z
+    .string()
+    .trim()
+    .regex(AIRPORT_CODE_PATTERN, "Airport must be a 3-letter IATA code, like SFO.")
+    .optional()
+    .describe(
+      `${side} airport of this leg as a 3-letter IATA code, e.g. "SFO". Pass it whenever the booking shows it.`
+    );
+
 const flightIdSchema = z
   .string()
   .regex(UUID_PATTERN, "Flight id must be a UUID.")
@@ -71,22 +94,48 @@ const flightIdSchema = z
     "Flight UUID. Local passenger or followed details are included when that exact id is stored. Any other valid UUID can still be confirmed for deletion."
   );
 
+export function parseRoute(params: {
+  departure_airport?: string;
+  arrival_airport?: string;
+}): FlightRoute {
+  return {
+    ...(params.departure_airport !== undefined
+      ? { departureAirport: assertAirportCode(params.departure_airport) }
+      : {}),
+    ...(params.arrival_airport !== undefined
+      ? { arrivalAirport: assertAirportCode(params.arrival_airport) }
+      : {}),
+  };
+}
+
+/** Echo the chosen leg so the caller can compare it with the booking. */
+export function legResult(leg: FlightLeg) {
+  return {
+    server_flight_uuid: leg.serverUuid,
+    departure_airport: leg.departureAirport,
+    arrival_airport: leg.arrivalAirport,
+    departure_time: leg.departureTime,
+  };
+}
+
 export async function findFlight(
   db: WriteDatabase,
   api: WriteApi,
   airlineIata: string,
   flightNumber: string,
-  date: string
+  date: string,
+  route: FlightRoute = {}
 ): Promise<{
   candidates: Airline[];
-  match: { airline: Airline; serverUuid: string } | null;
+  match: { airline: Airline; leg: FlightLeg } | null;
 }> {
   const candidates = db.lookupAirlines(airlineIata);
+  const found: { airline: Airline; leg: FlightLeg }[] = [];
   for (const airline of candidates) {
-    const serverUuid = await api.searchFlight(airline.id, flightNumber, date);
-    if (serverUuid) return { candidates, match: { airline, serverUuid } };
+    const legs = await api.searchFlight(airline.id, flightNumber, date);
+    found.push(...legs.map((leg) => ({ airline, leg })));
   }
-  return { candidates, match: null };
+  return { candidates, match: selectLeg(found, route) };
 }
 
 export function notFoundMessage(
@@ -147,17 +196,19 @@ export function registerWriteTools(
         const flightCode = assertFlightCode(params.flight_code);
         const date = assertIsoDate(params.date);
         const { airlineIata, flightNumber } = parseFlightCode(flightCode);
+        const route = parseRoute(params);
         const { candidates, match } = await findFlight(
           db,
           api,
           airlineIata,
           flightNumber,
-          date
+          date,
+          route
         );
         if (!match) {
           return textResult(notFoundMessage(flightCode, date, candidates), true);
         }
-        await api.subscribeFlight(match.serverUuid);
+        await api.subscribeFlight(match.leg.serverUuid);
         return textResult(
           JSON.stringify(
             {
@@ -165,7 +216,7 @@ export function registerWriteTools(
               flight_code: flightCode,
               date,
               airline: match.airline.name,
-              server_flight_uuid: match.serverUuid,
+              ...legResult(match.leg),
               message:
                 "Flight added to your Flighty account. It will appear on all your devices within seconds.",
             },
@@ -182,17 +233,19 @@ export function registerWriteTools(
         const flightCode = assertFlightCode(params.flight_code);
         const date = assertIsoDate(params.date);
         const { airlineIata, flightNumber } = parseFlightCode(flightCode);
+        const route = parseRoute(params);
         const { candidates, match } = await findFlight(
           db,
           api,
           airlineIata,
           flightNumber,
-          date
+          date,
+          route
         );
         if (!match) {
           return textResult(notFoundMessage(flightCode, date, candidates), true);
         }
-        await api.followFlight(match.serverUuid);
+        await api.followFlight(match.leg.serverUuid);
         return textResult(
           JSON.stringify(
             {
@@ -200,7 +253,7 @@ export function registerWriteTools(
               flight_code: flightCode,
               date,
               airline: match.airline.name,
-              server_flight_uuid: match.serverUuid,
+              ...legResult(match.leg),
               message:
                 "Flight added to your Flighty tracking list. It will appear on all your devices within seconds.",
             },
@@ -242,12 +295,16 @@ export function registerWriteToolFacade(server: McpServer, handlers: WriteToolHa
 
 The airline is detected from the flight code prefix (e.g. "DL" from "DL10"). The Flighty API provides full enrichment: gate assignments, weather, equipment, delay forecast, codeshare partners.
 
+Airlines often use one flight number for several legs on the same day, such as an out-and-back. Pass departure_airport and arrival_airport whenever you know them. If more than one leg matches, nothing is added and the error lists the legs. Resolve this yourself: take the route from what the user already said, the booking or the airline confirmation email, then call again. Do not ask the user to choose. Ask only if none of those sources shows the route, and never guess. Afterwards compare the returned route and departure_time (UTC) with the booking. If this call added the wrong leg, remove only that server_flight_uuid, add the right one, and tell the user what changed.
+
 This tool calls the Flighty API — it requires the Flighty app to be installed and signed in.
 
-Returns the server-side flight UUID on success.`,
+Returns the server-side flight UUID, route and scheduled departure on success.`,
       inputSchema: {
         flight_code: flightCodeSchema,
         date: isoDateSchema,
+        departure_airport: airportSchema("Departure"),
+        arrival_airport: airportSchema("Arrival"),
       },
       annotations: {
         readOnlyHint: false,
@@ -266,12 +323,16 @@ Returns the server-side flight UUID on success.`,
 
 The airline is detected from the flight code prefix (e.g. "DL" from "DL10"). The Flighty API provides full enrichment: gate assignments, weather, equipment, delay forecast, codeshare partners.
 
+Airlines often use one flight number for several legs on the same day, such as an out-and-back. Pass departure_airport and arrival_airport whenever you know them. If more than one leg matches, nothing is added and the error lists the legs. Resolve this yourself: take the route from what the user already said, the booking or the airline confirmation email, then call again. Do not ask the user to choose. Ask only if none of those sources shows the route, and never guess. Afterwards compare the returned route and departure_time (UTC) with the booking. If this call added the wrong leg, remove only that server_flight_uuid, add the right one, and tell the user what changed.
+
 This tool calls the Flighty API — it requires the Flighty app to be installed and signed in.
 
-Returns the server-side flight UUID on success.`,
+Returns the server-side flight UUID, route and scheduled departure on success.`,
       inputSchema: {
         flight_code: flightCodeSchema,
         date: isoDateSchema,
+        departure_airport: airportSchema("Departure"),
+        arrival_airport: airportSchema("Arrival"),
       },
       annotations: {
         readOnlyHint: false,

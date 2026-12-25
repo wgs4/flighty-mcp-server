@@ -25,6 +25,7 @@ function redactSourceText(raw: string, secrets: readonly string[], credentials: 
   return terms.length ? raw.replace(new RegExp(terms.join("|"), "g"), () => "[redacted-secret]") : raw;
 }
 const controls = new Set(["status", "flight_id", "confirm_code", "flight_code", "date", "server_flight_uuid", "snapshot_id",
+  "departure_airport", "arrival_airport", "departure_time",
   "message"]);
 const flightIdentifiers = new Set(["id", "flight_number", "airline_iata", "departure_airport_iata", "arrival_airport_iata",
   "booking_reference", "seat_number", "seat_position", "cabin_class", "tail_number", "tracking_source", "passenger_name_source"]);

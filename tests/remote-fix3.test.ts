@@ -1,3 +1,4 @@
+import { searchBody } from "./leg-fixture.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
@@ -73,7 +74,7 @@ function installCapturedFactory(f: Fixture, kind: string, prepare: () => void) {
   let searched = kind === "remove-confirm";
   const mutations: Array<{ authorization: string; url: string }> = [];
   const fetchImpl = vi.fn(async (url: unknown, init?: RequestInit) => {
-    if (String(url).endsWith("/search")) { searched = true; return new Response(FLIGHT); }
+    if (String(url).endsWith("/search")) { searched = true; return new Response(searchBody(FLIGHT)); }
     mutations.push({ authorization: (init!.headers as Record<string, string>).Authorization, url: String(url) });
     return new Response(null, { status: 200 });
   });

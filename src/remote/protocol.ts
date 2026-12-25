@@ -1,15 +1,16 @@
 import { createHash, sign, verify, type KeyObject } from "node:crypto";
 import { z } from "zod";
-import { assertConfirmCodeShape, assertFlightCode, assertIsoDate, assertUuid, UUID_PATTERN } from "../services/bounds.js";
+import { AIRPORT_CODE_PATTERN, assertConfirmCodeShape, assertFlightCode, assertIsoDate, assertUuid, UUID_PATTERN } from "../services/bounds.js";
 import { parseFlightCode } from "../services/flighty-api.js";
 
 export const MAX_WIRE_BYTES = 64 * 1024;
 export const MAX_LIFETIME_MS = 5 * 60_000;
 export const idSchema = z.string().regex(/^[A-Za-z0-9_-]{1,80}$/);
 export const timeSchema = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
+const airportSchema = z.string().regex(AIRPORT_CODE_PATTERN).optional();
 export const operationSchema = z.discriminatedUnion("kind", [
-  z.object({ kind: z.literal("add"), flight_code: z.string().max(20), date: z.string().max(10) }).strict(),
-  z.object({ kind: z.literal("follow"), flight_code: z.string().max(20), date: z.string().max(10) }).strict(),
+  z.object({ kind: z.literal("add"), flight_code: z.string().max(20), date: z.string().max(10), departure_airport: airportSchema, arrival_airport: airportSchema }).strict(),
+  z.object({ kind: z.literal("follow"), flight_code: z.string().max(20), date: z.string().max(10), departure_airport: airportSchema, arrival_airport: airportSchema }).strict(),
   z.object({ kind: z.literal("remove-preview"), flight_id: z.string().regex(UUID_PATTERN) }).strict(),
   z.object({ kind: z.literal("remove-confirm"), flight_id: z.string().regex(UUID_PATTERN), confirm_code: z.string().min(1).max(32) }).strict(),
   z.object({ kind: z.literal("request-snapshot") }).strict(),

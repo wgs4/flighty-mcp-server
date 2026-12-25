@@ -7,6 +7,8 @@ import type { SeatTarget } from "./seat.js";
 import { cabins, positions, reasons, ticketSchema, type Ticket } from "./ticket.js";
 import { readFlightyAuthToken } from "./auth-token.js";
 import { readFlightySyncUrl } from "./sync-token.js";
+import { parseSearchLegs, type FlightLeg } from "./flight-search.js";
+import { RequestSafetyError } from "./request-safety-error.js";
 import { assertFlightNumber, assertIsoDate, assertUuid } from "./bounds.js";
 import {
   assertAllowedSyncUrl,
@@ -18,12 +20,7 @@ import {
 export const REQUEST_TIMEOUT_MS = 15_000;
 export const MAX_SEARCH_BODY_BYTES = 1024 * 1024;
 
-export class RequestSafetyError extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = "RequestSafetyError";
-  }
-}
+export { RequestSafetyError };
 
 export type FlightyApiOptions = {
   policy?: RuntimePolicy;
@@ -269,7 +266,7 @@ export class FlightyApi {
     airlineUuid: string,
     flightNumber: string,
     date: string
-  ): Promise<string | null> {
+  ): Promise<FlightLeg[]> {
     assertWritesEnabled(this.policy);
     const airline = assertUuid(airlineUuid, "Airline id");
     const number = assertFlightNumber(flightNumber);
@@ -292,7 +289,7 @@ export class FlightyApi {
     }, async (response, signal) => {
       await this.rejectHttpError(response, "search");
       const data = await readBounded(response, MAX_SEARCH_BODY_BYTES, signal);
-      return this.extractFlightUuid(data);
+      return parseSearchLegs(data);
     });
   }
 
@@ -389,14 +386,6 @@ export class FlightyApi {
     }, async (response) => {
       await this.rejectHttpError(response, "delete");
     });
-  }
-
-  private extractFlightUuid(data: Buffer): string | null {
-    const str = data.toString("utf-8");
-    const match = str.match(
-      /([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/
-    );
-    return match ? match[1] : null;
   }
 }
 

@@ -1,3 +1,4 @@
+import { leg } from "./leg-fixture.js";
 import { describe, it, vi } from "vitest";
 import assert from "node:assert/strict";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
@@ -81,7 +82,7 @@ describe("flighty_follow_flight", () => {
     };
     const followFlight = vi.fn(async () => {});
     const mockApi = {
-      searchFlight: async () => "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+      searchFlight: async () => [leg("bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb")],
       followFlight,
     };
 
@@ -109,7 +110,7 @@ describe("flighty_follow_flight", () => {
     };
     const followFlight = vi.fn(async () => {});
     const mockApi = {
-      searchFlight: async () => null,
+      searchFlight: async () => [],
       followFlight,
     };
 
@@ -143,7 +144,7 @@ describe("flighty_follow_flight", () => {
       }],
     };
     const mockApi = {
-      searchFlight: async () => "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb2",
+      searchFlight: async () => [leg("bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb2")],
       followFlight: async () => {
         throw new Error("Network error");
       },
@@ -166,7 +167,7 @@ describe("flighty_follow_flight", () => {
       ],
     };
     const searchFlight = vi.fn(async (airlineId: string) =>
-      airlineId === "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa2" ? "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb" : null
+      airlineId === "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa2" ? [leg("bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb")] : []
     );
     const followFlight = vi.fn(async () => {});
 
@@ -196,7 +197,7 @@ describe("flighty_add_flight", () => {
     };
     const subscribeFlight = vi.fn(async () => {});
     const mockApi = {
-      searchFlight: async () => "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb1",
+      searchFlight: async () => [leg("bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb1")],
       subscribeFlight,
     };
 
@@ -226,7 +227,7 @@ describe("flighty_add_flight", () => {
     };
     const subscribeFlight = vi.fn(async () => {});
     const mockApi = {
-      searchFlight: async () => null,
+      searchFlight: async () => [],
       subscribeFlight,
     };
 
@@ -247,7 +248,7 @@ describe("flighty_add_flight", () => {
       ],
     };
     const searchFlight = vi.fn(async (airlineId: string) =>
-      airlineId === "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa2" ? "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb1" : null
+      airlineId === "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa2" ? [leg("bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb1")] : []
     );
     const subscribeFlight = vi.fn(async () => {});
 
