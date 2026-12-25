@@ -42,6 +42,16 @@ export function assertIsoDate(value: string): string {
   return value;
 }
 
+export const AIRPORT_CODE_PATTERN = /^[A-Za-z]{3}$/;
+
+export function assertAirportCode(value: string): string {
+  const code = typeof value === "string" ? value.trim() : "";
+  if (!AIRPORT_CODE_PATTERN.test(code)) {
+    throw new InputBoundsError("Airport must be a 3-letter IATA code, like SFO.");
+  }
+  return code.toUpperCase();
+}
+
 export function assertFlightCode(value: string): string {
   if (typeof value !== "string") {
     throw new InputBoundsError("Flight code must be 3 to 20 characters, like UA194.");

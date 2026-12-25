@@ -298,8 +298,9 @@ Adds a flight to your Flighty account via the Flighty API. The request changes y
 **Parameters:**
 - `flight_code` (string) — e.g., "DL10", "UA194". The 2-character airline prefix is parsed automatically
 - `date` (string) — departure date in YYYY-MM-DD format
+- `departure_airport`, `arrival_airport` (string, optional) — 3-letter IATA codes. Pass them whenever you know them, because one flight number can cover several legs on the same day
 
-**Returns:** The server-side flight UUID on success, or an error if the flight isn't found for that date.
+**Returns:** The server-side flight UUID, route and scheduled departure (UTC) on success. If several legs match, nothing is added and the error lists them. It is also an error if the flight isn't found for that date.
 
 ---
 
@@ -310,8 +311,9 @@ Follows a flight without marking yourself as a passenger — use this to track s
 **Parameters:**
 - `flight_code` (string) — e.g., "UA194", "DL10". The airline prefix is parsed automatically
 - `date` (string) — departure date in YYYY-MM-DD format
+- `departure_airport`, `arrival_airport` (string, optional) — 3-letter IATA codes. Pass them whenever you know them, because one flight number can cover several legs on the same day
 
-**Returns:** The server-side flight UUID on success, or an error if the flight isn't found for that date.
+**Returns:** The server-side flight UUID, route and scheduled departure (UTC) on success. If several legs match, nothing is added and the error lists them. It is also an error if the flight isn't found for that date.
 
 ---
 

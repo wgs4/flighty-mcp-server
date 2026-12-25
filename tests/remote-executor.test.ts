@@ -1,3 +1,4 @@
+import { leg } from "./leg-fixture.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { readFileSync } from "node:fs";
 import { MacExecutor, capturedApiFactory } from "../src/remote/executor.js";
@@ -39,7 +40,7 @@ describe("authenticated Mac executor", () => {
   it("keeps existing airline candidate search/disambiguation and follow behavior", async () => {
     const f = setup();
     vi.mocked(f.db.lookupAirlines).mockReturnValue([{ id: AIRLINE, iata: "UA", name: "First" }, { id: OTHER, iata: "UA", name: "Second" }]);
-    f.api.searchFlight.mockResolvedValueOnce(null).mockResolvedValueOnce(FLIGHT);
+    f.api.searchFlight.mockResolvedValueOnce([]).mockResolvedValueOnce([leg(FLIGHT)]);
     const result = await f.executor.submit(f.request({ ...add, kind: "follow" }));
     expect(result.body.state).toBe("succeeded");
     expect(f.api.searchFlight.mock.calls.map(c => c[0])).toEqual([AIRLINE, OTHER]);
@@ -61,21 +62,21 @@ describe("authenticated Mac executor", () => {
   });
   it.each(["authToken", "session", "account", "buildToken", "syncUrl"] as const)("rejects %s rotation between search and dispatch", async field => {
     const f = setup();
-    f.api.searchFlight.mockImplementationOnce(async () => { f.context = { ...f.context!, [field]: "changed" }; return FLIGHT; });
+    f.api.searchFlight.mockImplementationOnce(async () => { f.context = { ...f.context!, [field]: "changed" }; return [leg(FLIGHT)]; });
     const result = await f.executor.submit(f.request(add));
     expect(result.body.state).toBe("failed"); expect(f.api.subscribeFlight).not.toHaveBeenCalled();
   });
   it("rejects token rotation between candidate searches", async () => {
     const f = setup(); vi.mocked(f.db.lookupAirlines).mockReturnValue([{ id: AIRLINE, iata: "UA", name: "First" }, { id: OTHER, iata: "UA", name: "Second" }]);
-    f.api.searchFlight.mockImplementationOnce(async () => { f.context = { ...f.context!, authToken: "rotated" }; return null; });
+    f.api.searchFlight.mockImplementationOnce(async () => { f.context = { ...f.context!, authToken: "rotated" }; return []; });
     const r = await f.executor.submit(f.request(add)); expect(r.body.state).toBe("failed"); expect(f.api.searchFlight).toHaveBeenCalledTimes(1);
   });
   it("fails expired search before mutation, including wake", async () => {
-    const f = setup(); f.api.searchFlight.mockImplementationOnce(async () => { f.now += 300_001; return FLIGHT; });
+    const f = setup(); f.api.searchFlight.mockImplementationOnce(async () => { f.now += 300_001; return [leg(FLIGHT)]; });
     expect((await f.executor.submit(f.request(add))).body.state).toBe("failed"); expect(f.api.subscribeFlight).not.toHaveBeenCalled();
   });
   it("revoking a caller during search blocks mutation", async () => {
-    const f = setup(); f.api.searchFlight.mockImplementationOnce(async () => { (f.callers as Record<string, unknown>).linux = undefined; return FLIGHT; });
+    const f = setup(); f.api.searchFlight.mockImplementationOnce(async () => { (f.callers as Record<string, unknown>).linux = undefined; return [leg(FLIGHT)]; });
     expect((await f.executor.submit(f.request(add))).body.state).toBe("failed"); expect(f.api.subscribeFlight).not.toHaveBeenCalled();
   });
   it("supports honest unknown-details exact UUID removal through restart", async () => {

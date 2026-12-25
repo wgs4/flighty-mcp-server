@@ -1,3 +1,4 @@
+import { leg, searchBody } from "./leg-fixture.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { readFileSync } from "node:fs";
 import { executorStateValidator, RETENTION_MS } from "../src/remote/state.js";
@@ -96,7 +97,7 @@ describe("Q1 nonmutating failure versus active transport and mutation uncertaint
   it("settled captured search HTTP 503 does not durably fence normal writes across restart", async () => {
     const f = setup(); let searches = 0;
     const fetchImpl = vi.fn(async (url: unknown) => {
-      if (String(url).endsWith("/search")) return ++searches === 1 ? new Response("temporary", { status: 503 }) : new Response(FLIGHT);
+      if (String(url).endsWith("/search")) return ++searches === 1 ? new Response("temporary", { status: 503 }) : new Response(searchBody(FLIGHT));
       return new Response(null, { status: 200 });
     });
     f.deps.createApi = capturedApiFactory({ policy: f.deps.policy, fetchImpl });
@@ -133,7 +134,7 @@ describe("Q1 nonmutating failure versus active transport and mutation uncertaint
     const f = setup(); vi.useFakeTimers(); let rejectFetch!: () => void, calls = 0;
     const fetchImpl = vi.fn((url: unknown) => {
       if (++calls === 1) return new Promise<Response>((_resolve, reject) => { rejectFetch = () => reject(new Error("actual fetch settled")); });
-      return Promise.resolve(String(url).endsWith("/search") ? new Response(FLIGHT) : new Response(null, { status: 200 }));
+      return Promise.resolve(String(url).endsWith("/search") ? new Response(searchBody(FLIGHT)) : new Response(null, { status: 200 }));
     });
     f.deps.createApi = capturedApiFactory({ policy: f.deps.policy, fetchImpl });
     const first = f.executor.submit(f.request(add)); await vi.advanceTimersByTimeAsync(15_001);
@@ -147,7 +148,7 @@ describe("Q1 nonmutating failure versus active transport and mutation uncertaint
     const body = new ReadableStream<Uint8Array>({ cancel() { return new Promise<void>(resolve => { finishCancel = resolve; }); } });
     const fetchImpl = vi.fn(async (url: unknown) => {
       if (++calls === 1) return new Response(body);
-      return String(url).endsWith("/search") ? new Response(FLIGHT) : new Response(null, { status: 200 });
+      return String(url).endsWith("/search") ? new Response(searchBody(FLIGHT)) : new Response(null, { status: 200 });
     });
     f.deps.createApi = capturedApiFactory({ policy: f.deps.policy, fetchImpl });
     const first = f.executor.submit(f.request(add)); await vi.advanceTimersByTimeAsync(15_001);
@@ -248,7 +249,7 @@ describe("Q5 collision-safe results and credential errors", () => {
     expect(f.api.deleteFlight).toHaveBeenCalledWith(collisionId);
   });
   it.each(["add", "follow"] as const)("preserves %s flight code/date/server UUID/public build digits", async kind => {
-    const f = setup(); f.context = { ...f.context!, buildToken: "4759", session: "r" }; f.api.searchFlight.mockResolvedValue(collisionId);
+    const f = setup(); f.context = { ...f.context!, buildToken: "4759", session: "r" }; f.api.searchFlight.mockResolvedValue([leg(collisionId)]);
     vi.mocked(f.db.lookupAirlines).mockReturnValue([{ id: AIRLINE, iata: "UA", name: "Synthetic Air 4759" }]);
     const result = (await f.executor.submit(f.request({ kind, flight_code: "UA4759", date: "2027-04-09" }))).body.result as any;
     expect(result.flight_code).toBe("UA4759"); expect(result.date).toBe("2027-04-09"); expect(result.server_flight_uuid).toBe(collisionId);
@@ -264,7 +265,7 @@ describe("Q5 collision-safe results and credential errors", () => {
   });
   it("redacts short actual session credentials in untrusted errors once without rewriting markers", async () => {
     expect(sanitizeReceiptError("secret r then abc", ["r", "abc"])).toBe("sec[redacted-secret]et [redacted-secret] then [redacted-secret]");
-    const f = setup(); f.context = { ...f.context!, buildToken: "4759", session: "r" }; f.api.searchFlight.mockResolvedValue(null);
+    const f = setup(); f.context = { ...f.context!, buildToken: "4759", session: "r" }; f.api.searchFlight.mockResolvedValue([]);
     vi.mocked(f.db.lookupAirlines).mockReturnValue([{ id: AIRLINE, iata: "UA", name: `session r ${f.context.authToken} ${f.context.syncUrl}` }]);
     const result = await f.executor.submit(f.request(add));
     expect(result.body.state).toBe("failed"); expect(result.body.error).toContain("[redacted-secret]");

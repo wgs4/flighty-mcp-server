@@ -2,6 +2,7 @@ import { generateKeyPairSync } from "node:crypto";
 import { chmodSync, mkdirSync, mkdtempSync } from "node:fs";
 import { resolve } from "node:path";
 import { vi } from "vitest";
+import { leg } from "./leg-fixture.js";
 import { executorStateValidator, mailboxStateValidator, pinnedCallers } from "../src/remote/state.js";
 import { PrivateStore } from "../src/remote/store.js";
 import { MacExecutor, type CredentialContext, type ExecutorDeps } from "../src/remote/executor.js";
@@ -28,7 +29,7 @@ export function fixture() {
     lookupAirlines: vi.fn(() => [{ id: AIRLINE, iata: "UA", name: "Synthetic Air" }]),
     getRemovalFlight: vi.fn(() => record),
   };
-  const api = { searchFlight: vi.fn(async () => FLIGHT as string | null), subscribeFlight: vi.fn(async (_id: string) => {}),
+  const api = { searchFlight: vi.fn(async () => [leg(FLIGHT)]), subscribeFlight: vi.fn(async (_id: string) => {}),
     followFlight: vi.fn(async (_id: string) => {}), deleteFlight: vi.fn(async (_id: string) => {}) };
   const stores: PrivateStore[] = [];
   const provisioned = new Set<string>();

@@ -1,3 +1,4 @@
+import { searchBody } from "./leg-fixture.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { readFileSync } from "node:fs";
 import { EventEmitter } from "node:events";
@@ -28,7 +29,7 @@ describe("actual cancellation and durable account fencing", () => {
     vi.spyOn(globalThis, "clearTimeout").mockImplementation(((timer: typeof timers[number]) => { if (timer) timer.active = false; }) as any);
     let activeFetch = false, mutationSignal: AbortSignal | undefined;
     const fetchImpl = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
-      if (String(url).endsWith("/search")) return new Response(FLIGHT);
+      if (String(url).endsWith("/search")) return new Response(searchBody(FLIGHT));
       activeFetch = true; mutationSignal = init!.signal as AbortSignal;
       return new Promise<Response>(() => {}); // Deliberately ignores cancellation/never settles.
     });
@@ -57,7 +58,7 @@ describe("actual cancellation and durable account fencing", () => {
   });
   it("a search timeout cannot let a second request overlap an unresolved HTTP step", async () => {
     const f = setup(); vi.useFakeTimers(); let settle!: () => void;
-    f.api.searchFlight.mockImplementationOnce(() => new Promise(resolve => { settle = () => resolve(null); }));
+    f.api.searchFlight.mockImplementationOnce(() => new Promise(resolve => { settle = () => resolve([]); }));
     const first = f.executor.submit(f.request(add)), second = f.executor.submit(f.request(add));
     await vi.advanceTimersByTimeAsync(15_001);
     expect((await first).body.state).toBe("failed"); expect((await second).body.state).toBe("failed");
@@ -92,7 +93,7 @@ describe("pre-transport Mac error redaction", () => {
   it("redacts exact captured secrets/private URLs before signing, persistence and mailbox publication", async () => {
     const f = setup(), { caller, mac } = box(f), context = f.context!;
     const name = `Authorization: Bearer ${context.authToken} ${context.buildToken} ${context.session} ${context.syncUrl}`;
-    vi.mocked(f.db.lookupAirlines).mockReturnValue([{ id: AIRLINE, iata: "UA", name }]); f.api.searchFlight.mockResolvedValue(null);
+    vi.mocked(f.db.lookupAirlines).mockReturnValue([{ id: AIRLINE, iata: "UA", name }]); f.api.searchFlight.mockResolvedValue([]);
     const req = f.request(add); await caller(boundedJson({ verb: "submit", request: req }));
     expect(await pollMailbox(mac, f.executor)).toBe(1);
     const result = await caller(boundedJson({ verb: "status", request: req }));

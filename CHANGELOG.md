@@ -10,6 +10,22 @@ The format is loosely based on [Keep a Changelog](https://keepachangelog.com/en/
 
 - `SyncInfo.lastSync` integer Unix-seconds markers from 2020-01-01 through 2100-01-01 now report `last_synced_at` with `last_synced_at_basis: "unix_seconds"`. Up to 300 seconds of future skew is accepted and the age is clamped at zero. Markers outside that range, or that are not integers, stay `unverified_numeric_sync_format`. Known ISO markers use `last_synced_at_basis: "iso_8601"`; unknown, not-applicable, and error freshness set the basis to null. The Unix-seconds unit was verified on the real Flighty database on 2026-12-06.
 
+## [1.12.1] — 2026-12-24
+
+### Changed
+
+- Add and follow now tell the calling assistant to resolve several matching legs itself, from the conversation, booking or confirmation email, and to ask the user only when none of those shows the route.
+
+## [1.12.0] — 2026-12-24
+
+### Fixed
+
+- `flighty_add_flight` and `flighty_follow_flight` could add the wrong leg when an airline uses one flight number for several legs on a day. For an out-and-back number, the tool took the first UUID in the response. Both tools now read every leg. If more than one matches, including across airlines that share a code, or the airports cannot be read, they add nothing and say why.
+
+### Added
+
+- Optional `departure_airport` and `arrival_airport` on both tools. Results now include the route and scheduled departure so callers can check them against the booking.
+
 ## [1.11.0] — 2026-12-20
 
 ### Added

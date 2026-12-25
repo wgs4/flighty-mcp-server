@@ -1,3 +1,4 @@
+import { searchBody } from "./leg-fixture.js";
 import { afterEach, expect, it, vi } from "vitest";
 import { generateKeyPairSync } from "node:crypto";
 import { readFileSync, writeFileSync, renameSync, readdirSync } from "node:fs";
@@ -19,7 +20,7 @@ function request(f: ReturnType<typeof fixture>, id: string, kind: "request-snaps
     operation: kind === "request-snapshot" ? { kind } : { kind, flight_id: IDS.uncached } }, f.caller.privateKey);
 }
 it("actual private-config close/revoke/reopen authenticates old preview but denies revoked dispatch", async () => {
-  const f = fixture(); provisionMac(f.macConfig); const file = f.configFile("mac"), upload = vi.fn(async () => {}), http = vi.fn(async (url: unknown) => new Response(String(url).endsWith("/search") ? IDS.flight : null, { status: 200 }));
+  const f = fixture(); provisionMac(f.macConfig); const file = f.configFile("mac"), upload = vi.fn(async () => {}), http = vi.fn(async (url: unknown) => new Response(String(url).endsWith("/search") ? searchBody(IDS.flight) : null, { status: 200 }));
   let m = openMac(readConfig(file, "mac"), { readers: readers(), fetchImpl: http, upload });
   const preview = request(f, "preview"); expect((await m.executor.submit(preview)).body.state).toBe("succeeded"); m.close();
   f.macConfig.callers[0].capabilities = f.macConfig.callers[0].capabilities.filter(c => c !== "remove-preview"); writeFileSync(file, JSON.stringify(f.macConfig));

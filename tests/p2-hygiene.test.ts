@@ -1,3 +1,4 @@
+import { leg } from "./leg-fixture.js";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { mkdtempSync, rmdirSync, unlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -558,7 +559,7 @@ describe("P2 M4 & M5: Shared tool safety envelope, descriptions, owner identity,
       );
       const { server, tools } = createCapturedServer(flightyDb);
       const mockApi = {
-        searchFlight: async () => "11111111-2222-3333-4444-555555555599",
+        searchFlight: async () => [leg("11111111-2222-3333-4444-555555555599")],
         subscribeFlight: async () => {},
         followFlight: async () => {},
         deleteFlight: async () => {},
@@ -1030,7 +1031,7 @@ describe("P2 M4 & M5: Shared tool safety envelope, descriptions, owner identity,
       registerFlightStatusTools(mcpServer, flightyDb);
 
       const mockApi = {
-        searchFlight: async () => null,
+        searchFlight: async () => [],
         subscribeFlight: async () => {},
         followFlight: async () => {},
         deleteFlight: async () => {},
